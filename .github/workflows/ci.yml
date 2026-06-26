@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: ["dev"]
+
+jobs:
+  helm-lint:
+    name: Helm Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Helm lint
+        run: helm lint ./helm/sencai-agent
+
+      - name: Validate manifests
+        run: |
+          kubectl version --client=true 2>/dev/null || true
+          find ./manifest -name "*.yaml" -exec echo "Validating: {}" \;

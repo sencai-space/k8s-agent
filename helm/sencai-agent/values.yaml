@@ -1,0 +1,103 @@
+# Default values for sencai-agent Helm chart.
+# Override these values via --set or a custom values.yaml file.
+
+image:
+  repository: ghcr.io/sencai/sencai-agent
+  tag: dev-latest
+  pullPolicy: IfNotPresent
+
+# Sencai platform connection settings
+sencai:
+  # URL of the Sencai platform API (required)
+  apiUrl: https://app.sencai.space
+  # Registration token for initial cluster enrollment (required)
+  # Obtain from: Fleet → Kubernetes → Connect Cluster
+  registrationToken: ""
+  # Human-readable cluster name shown in the dashboard (required)
+  clusterName: ""
+  # Namespace where the DaemonSet will be deployed
+  namespace: sencai-system
+  # Organisation document ID to scope this cluster to (required)
+  organisationId: ""
+  # Heartbeat interval in seconds (default: 30)
+  heartbeatIntervalSeconds: 30
+
+# RBAC configuration
+rbac:
+  # Set to true to create ClusterRole and ClusterRoleBinding
+  create: true
+
+# Service account settings
+serviceAccount:
+  # Set to true to create a dedicated ServiceAccount
+  create: true
+  name: sencai-agent
+  annotations: {}
+
+# DaemonSet resource limits and requests
+resources:
+  limits:
+    memory: 128Mi
+    cpu: 100m
+  requests:
+    memory: 64Mi
+    cpu: 50m
+
+# Node tolerations — allow the DaemonSet to run on all nodes including masters
+tolerations:
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+
+# Node selector for targeting specific nodes
+nodeSelector: {}
+
+# Pod affinity/anti-affinity
+affinity: {}
+
+# Security context for the DaemonSet pods
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+# Host namespaces — disabled for security
+hostPID: false
+hostNetwork: false
+hostIPC: false
+
+# Update strategy
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+
+# Extra environment variables to inject into the agent container
+extraEnv: []
+# - name: HTTP_PROXY
+#   value: "http://proxy.example.com:3128"
+
+# Extra volume mounts
+extraVolumeMounts: []
+
+# Extra volumes
+extraVolumes: []
+
+# Image pull secrets for private registries
+imagePullSecrets: []
+
+# Pod labels to add in addition to the standard ones
+podLabels: {}
+
+# Pod annotations
+podAnnotations: {}
+
+# Priority class for the DaemonSet pods
+priorityClassName: ""

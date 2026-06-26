@@ -1,0 +1,175 @@
+# Sencai Fleet Agent — single-file Kubernetes manifest (no Helm required)
+#
+# Usage:
+#   1. Create the namespace:
+#      kubectl create namespace sencai-system
+#
+#   2. Create the registration secret (replace <TOKEN> with your registration token
+#      from Fleet → Kubernetes → Connect Cluster):
+#      kubectl create secret generic sencai-agent-secret \
+#        --from-literal=registrationToken=<TOKEN> \
+#        -n sencai-system
+#
+#   3. Edit the ConfigMap below: set SENCAI_API_URL, SENCAI_CLUSTER_NAME,
+#      SENCAI_ORGANISATION_ID to match your environment.
+#
+#   4. Apply:
+#      kubectl apply -f sencai-agent-daemonset.yaml
+#
+# For Helm-based installation see ../helm/sencai-agent/
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sencai-system
+  labels:
+    app.kubernetes.io/managed-by: sencai
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sencai-agent
+  namespace: sencai-system
+  labels:
+    app.kubernetes.io/name: sencai-agent
+    app.kubernetes.io/component: agent
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sencai-agent
+  labels:
+    app.kubernetes.io/name: sencai-agent
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sencai-agent
+  labels:
+    app.kubernetes.io/name: sencai-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sencai-agent
+subjects:
+  - kind: ServiceAccount
+    name: sencai-agent
+    namespace: sencai-system
+
+---
+# Edit this ConfigMap before applying
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sencai-agent-config
+  namespace: sencai-system
+  labels:
+    app.kubernetes.io/name: sencai-agent
+data:
+  SENCAI_API_URL: "https://app.sencai.space"      # Platform API URL — change if self-hosted
+  SENCAI_CLUSTER_NAME: "my-cluster"               # Human-readable cluster name (required)
+  SENCAI_NAMESPACE: "sencai-system"
+  SENCAI_ORGANISATION_ID: ""                       # Organisation document ID from Sencai (required)
+  SENCAI_HEARTBEAT_INTERVAL: "30"                  # Heartbeat interval in seconds
+
+---
+# Create this secret manually:
+# kubectl create secret generic sencai-agent-secret \
+#   --from-literal=registrationToken=<TOKEN> \
+#   -n sencai-system
+#
+# Do NOT commit real tokens to version control.
+
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sencai-agent
+  namespace: sencai-system
+  labels:
+    app.kubernetes.io/name: sencai-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/component: agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sencai-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sencai-agent
+        app.kubernetes.io/version: "0.1.0"
+    spec:
+      serviceAccountName: sencai-agent
+      hostPID: false
+      hostNetwork: false
+      hostIPC: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      tolerations:
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: sencai-agent
+          image: ghcr.io/sencai/sencai-agent:dev-latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          envFrom:
+            - configMapRef:
+                name: sencai-agent-config
+          env:
+            - name: SENCAI_REGISTRATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sencai-agent-secret
+                  key: registrationToken
+          resources:
+            limits:
+              memory: 128Mi
+              cpu: 100m
+            requests:
+              memory: 64Mi
+              cpu: 50m
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

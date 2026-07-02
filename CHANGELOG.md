@@ -10,6 +10,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Added
 
+- **Default-deny egress NetworkPolicy (SEC-265).** New `templates/networkpolicy.yaml`
+  in the Helm chart restricts DaemonSet pod egress to DNS (53) and HTTPS (443)
+  only, configurable via `networkPolicy.*` values (`create`, `httpsPort`,
+  `dnsPort`, `extraEgressRules`). Mitigates lateral-movement/exfiltration risk
+  from the cluster-privileged agent container.
+
+### Changed
+
+- **Hardening: seccomp profile (SEC-264).** Added `seccompProfile: RuntimeDefault`
+  to both pod-level and container-level `securityContext` in the Helm chart
+  (`values.yaml`, `templates/daemonset.yaml`) and the flat manifest
+  (`manifest/sencai-agent-daemonset.yaml`).
+- **Hardening: narrowed ClusterRole (SEC-259).** Removed the `get` verb from
+  `pods`, `services`, and `deployments` in the ClusterRole (Helm chart +
+  flat manifest) — the agent only reports counts via `list`/`watch` and never
+  needs a single named object's full spec. `nodes` and `daemonsets` keep `get`
+  (legitimately used for capacity/self-inspection).
+
 - **Helm chart skeleton (F2.AGT.10).** Initial `helm/sencai-agent/` Helm chart with
   Chart.yaml (apiVersion v2, version 0.1.0), values.yaml with all key configuration
   options (`image.repository`, `sencai.apiUrl`, `sencai.registrationToken`,

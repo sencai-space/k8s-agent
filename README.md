@@ -69,13 +69,16 @@ The agent requires read-only access to:
 | Resource | API Group | Verbs |
 |----------|-----------|-------|
 | nodes | core (`""`) | get, list, watch |
-| pods | core (`""`) | get, list, watch |
+| pods | core (`""`) | list, watch |
 | namespaces | core (`""`) | get, list, watch |
-| services | core (`""`) | get, list, watch |
-| deployments | apps | get, list, watch |
+| services | core (`""`) | list, watch |
+| deployments | apps | list, watch |
 | daemonsets | apps | get, list, watch |
 
-No write permissions are required or granted.
+No write permissions are required or granted. `pods`, `services`, and
+`deployments` intentionally omit `get` — the agent only reports counts and
+never needs to fetch a single named object's full spec (env vars, volumes,
+secret references).
 
 ## Configuration
 
@@ -89,6 +92,10 @@ No write permissions are required or granted.
 | `sencai.organisationId` | Organisation document ID (required) | `""` |
 | `sencai.heartbeatIntervalSeconds` | Heartbeat frequency | `30` |
 | `rbac.create` | Create ClusterRole + ClusterRoleBinding | `true` |
+| `networkPolicy.create` | Create default-deny-egress NetworkPolicy (DNS + HTTPS only) | `true` |
+| `networkPolicy.httpsPort` | Egress port for the Sencai platform API / agent-gateway | `443` |
+| `networkPolicy.dnsPort` | Egress port for DNS resolution | `53` |
+| `networkPolicy.extraEgressRules` | Extra raw egress rules (e.g. self-hosted API server CIDR) | `[]` |
 | `resources.limits.memory` | Memory limit per pod | `128Mi` |
 | `resources.limits.cpu` | CPU limit per pod | `100m` |
 
@@ -99,6 +106,7 @@ No write permissions are required or granted.
 - No privilege escalation
 - No host PID, network, or IPC access
 - All Linux capabilities dropped
+- Seccomp profile: `RuntimeDefault` (pod and container level)
 - Registration token stored in Kubernetes Secret (not ConfigMap)
 
 ## Uninstall

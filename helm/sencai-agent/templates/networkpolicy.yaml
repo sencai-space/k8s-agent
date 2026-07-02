@@ -1,0 +1,44 @@
+{{- if .Values.networkPolicy.create -}}
+# SEC-265: default-deny egress for the agent DaemonSet. The agent is
+# cluster-privileged (read-only ClusterRole across pods/services/deployments),
+# so an unrestricted egress path is a lateral-movement / exfiltration risk if
+# the container is ever compromised. Only DNS + HTTPS egress (Sencai platform
+# API heartbeat/report calls) are permitted by default.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-sencai-agent
+  namespace: {{ .Values.sencai.namespace | default "sencai-system" }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Egress
+  egress:
+    # DNS resolution (kube-dns / CoreDNS), UDP+TCP
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: {{ .Values.networkPolicy.dnsPort | default 53 }}
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.dnsPort | default 53 }}
+    # HTTPS egress to the Sencai platform API (heartbeat/report calls) and,
+    # for on-prem/self-hosted setups, the agent-gateway endpoint.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.httpsPort | default 443 }}
+    {{- with .Values.networkPolicy.extraEgressRules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

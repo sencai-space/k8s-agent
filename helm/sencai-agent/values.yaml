@@ -27,6 +27,30 @@ rbac:
   # Set to true to create ClusterRole and ClusterRoleBinding
   create: true
 
+# NetworkPolicy — default-deny egress with narrow allow-list (SEC-265).
+# The agent only needs: DNS resolution + HTTPS egress to the Sencai platform
+# API (sencai.apiUrl) for its periodic heartbeat/report calls. Kubernetes API
+# access (for the ClusterRole-granted reads) goes over the in-cluster
+# apiserver endpoint, which is not blocked by egress NetworkPolicies targeting
+# pod/namespace selectors below — most CNI plugins route it separately, but
+# if yours does not, add the apiserver IP/CIDR to extraEgressRules.
+networkPolicy:
+  # Set to true to create a NetworkPolicy restricting pod egress
+  create: true
+  # Port used for HTTPS egress to the Sencai platform API / agent-gateway
+  httpsPort: 443
+  # DNS port (kube-dns / CoreDNS)
+  dnsPort: 53
+  # Extra egress rules appended as-is (e.g. to allow a self-hosted
+  # agent-gateway on a custom port, or the Kubernetes API server CIDR)
+  extraEgressRules: []
+  # - to:
+  #     - ipBlock:
+  #         cidr: 10.0.0.1/32
+  #   ports:
+  #     - protocol: TCP
+  #       port: 6443
+
 # Service account settings
 serviceAccount:
   # Set to true to create a dedicated ServiceAccount
@@ -64,6 +88,8 @@ securityContext:
   runAsUser: 1000
   readOnlyRootFilesystem: true
   allowPrivilegeEscalation: false
+  seccompProfile:
+    type: RuntimeDefault
   capabilities:
     drop:
       - ALL

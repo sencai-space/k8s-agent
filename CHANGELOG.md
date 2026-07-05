@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Added
 
+- **Renovate for Docker image tracking (F4.SECOPS.03).** New `renovate.json` (Helm-chart-only directory, no `package.json`/`Dockerfile` — `docker` manager only, tracks the `ghcr.io/sencai/sencai-agent` image tag referenced in `helm/sencai-agent/values.yaml` and `manifest/sencai-agent-daemonset.yaml`).
+
 - **Default-deny egress NetworkPolicy (SEC-265).** New `templates/networkpolicy.yaml`
   in the Helm chart restricts DaemonSet pod egress to DNS (53) and HTTPS (443)
   only, configurable via `networkPolicy.*` values (`create`, `httpsPort`,

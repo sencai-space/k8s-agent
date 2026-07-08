@@ -48,6 +48,7 @@ k8s-agent/
 ├── manifest/
 │   └── sencai-agent-daemonset.yaml  # flat single-file alternativa (bez Helmu)
 ├── .github/workflows/ci.yml     # helm-lint job
+├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai/sencai-agent (F4.SECOPS.03)
 ├── CHANGELOG.md
 └── README.md
 ```

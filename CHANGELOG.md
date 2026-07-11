@@ -10,6 +10,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Fixed
 
+- **Missing registration Secret in Helm chart (B.4, sencai-e2e TESTING-RESULTS-COVERAGE.md).**
+  `templates/daemonset.yaml` has always referenced a Secret named
+  `<release>-sencai-agent-secret` (key `registrationToken`) that no template in
+  the chart ever created — `helm install`/`helm template` rendered a DaemonSet
+  pointing at a nonexistent Secret, so every agent pod would get stuck in
+  `CreateContainerConfigError` on a real cluster. Added
+  `templates/secret.yaml`, generating that exact Secret from
+  `sencai.registrationToken` (base64-encoded via `b64enc`, `Opaque` type),
+  named to match what the DaemonSet already expects. The value is now also
+  validated with `required` so `helm install`/`helm template` fails fast with
+  a clear message instead of silently rendering a Secret with an empty token.
+  (The flat manifest, `manifest/sencai-agent-daemonset.yaml`, was never
+  affected — it always documented the Secret as a manual `kubectl create
+  secret` step; only the Helm chart's implicit "wired via `--set`" promise
+  in the README was broken.)
+
 - **CLAUDE.md repo tree.** Added `renovate.json` to the "Architektura repozitáře" file listing, which was missing it since the config's introduction.
 
 ### Added

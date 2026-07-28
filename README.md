@@ -57,16 +57,16 @@ kubectl apply -f manifest/sencai-agent-daemonset.yaml
     │  reads K8s API (read-only ClusterRole)
     │  every 30s heartbeat
     ▼
-POST https://app.sencai.space/api/k8s-agents/<id>/heartbeat
+POST https://app.sencai.space/api/v1/k8s-agents/<id>/heartbeat
     │  X-K8s-Agent-Token: <connection_token>
     ▼
-Sencai Platform (Strapi k8s-agent CT)
+Sencai Platform (sencai-backend Go k8s-agent CT — Strapi is deprecated/stopped)
     │  stores: last_seen_at, node_count, pod_count, namespace_count, status
     ▼
 Fleet → Kubernetes dashboard
 ```
 
-This repo only produces the left-hand side of the diagram (the DaemonSet deployment). The heartbeat client itself, its retry/backoff logic, and the metrics it collects are implemented in `sencai-agent` (Go). `agent-gateway` handles the separate host-fleet C2 channel (monitoring, patch, inventory, runbooks for on-host agents) — Kubernetes clusters go through the Strapi `k8s-agent` content-type heartbeat path shown above, not through `agent-gateway`.
+This repo only produces the left-hand side of the diagram (the DaemonSet deployment). The heartbeat client itself, its retry/backoff logic, and the metrics it collects are implemented in `sencai-agent` (Go). `agent-gateway` handles the separate host-fleet C2 channel (monitoring, patch, inventory, runbooks for on-host agents) — Kubernetes clusters go through the `k8s-agent` content-type heartbeat path shown above (sencai-backend/Go — Strapi is deprecated/stopped), not through `agent-gateway`.
 
 ## Compatibility matrix
 

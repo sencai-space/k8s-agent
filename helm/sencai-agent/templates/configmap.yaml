@@ -14,3 +14,8 @@ data:
   SENCAI_NAMESPACE: {{ .Values.sencai.namespace | default "sencai-system" | quote }}
   SENCAI_ORGANISATION_ID: {{ .Values.sencai.organisationId | quote }}
   SENCAI_HEARTBEAT_INTERVAL: {{ .Values.sencai.heartbeatIntervalSeconds | default 30 | toString | quote }}
+  # Secret this agent persists its registration identity into across
+  # restarts (see role.yaml/rolebinding.yaml, which scope access to
+  # exactly this name) — release-name-prefixed so multiple releases in the
+  # same namespace never collide.
+  SENCAI_IDENTITY_SECRET_NAME: {{ printf "%s-sencai-agent-identity" .Release.Name | quote }}

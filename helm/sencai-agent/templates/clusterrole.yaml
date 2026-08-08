@@ -22,18 +22,13 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
-  # Service counts only — no "get" (SEC-259, see pods above)
-  - apiGroups: [""]
-    resources: ["services"]
-    verbs: ["list", "watch"]
-  # Deployment counts and readiness — no "get" (SEC-259, see pods above)
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["list", "watch"]
-  # Read access to DaemonSet objects in the cluster — a resource type this
-  # ClusterRole grants access to, unrelated to this workload's own kind
-  # (the agent itself runs as a Deployment, not a DaemonSet)
-  - apiGroups: ["apps"]
-    resources: ["daemonsets"]
-    verbs: ["get", "list", "watch"]
+  # services/deployments/daemonsets were REMOVED here (2026-08-08) — a
+  # direct grep of sencai-agent's internal/k8s/collector.go confirmed it
+  # calls only Nodes().List(), Pods(NamespaceAll).List(), and
+  # Namespaces().List() (plus Discovery().ServerVersion(), which needs no
+  # RBAC rule at all — see that file's own ServerVersion doc comment).
+  # Nothing anywhere in this agent's source ever reads a Service,
+  # Deployment, or DaemonSet object. These three grants were unused
+  # standing privilege from day one, not a functional change here — see
+  # CHANGELOG.md.
 {{- end }}

@@ -1,0 +1,43 @@
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-sencai-agent-identity
+  namespace: {{ .Values.sencai.namespace | default "sencai-system" }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+rules:
+  # Identity persistence (agentId + connectionToken) across pod restarts —
+  # see sencai-agent's internal/k8s/identity.go doc comment for the full
+  # rationale: without this, every restart re-registers as a brand-new
+  # cluster, and a restart after the one-time registration token's TTL
+  # (default 24h, hard-capped at 7 days server-side) expires would
+  # crash-loop forever, since re-registering with an expired token can
+  # never succeed. Namespace-scoped Role, deliberately NOT a ClusterRole —
+  # this agent's own identity only ever needs to live in its own
+  # namespace — and restricted via resourceNames to exactly the ONE named
+  # Secret ("{{ .Release.Name }}-sencai-agent-identity", the same literal
+  # this chart has no _helpers.tpl to factor out — matches the existing
+  # convention of repeating "{{ .Release.Name }}-sencai-agent-secret"
+  # directly in both secret.yaml and deployment.yaml — used again in
+  # configmap.yaml's SENCAI_IDENTITY_SECRET_NAME value), same SEC-259-style
+  # narrowing discipline as clusterrole.yaml above.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["{{ .Release.Name }}-sencai-agent-identity"]
+    verbs: ["get", "update"]
+  # "create" cannot be scoped by resourceNames — Kubernetes RBAC only
+  # supports resourceNames restriction on get/update/patch/delete, since
+  # the object doesn't exist yet for the API server to match against on
+  # create. This still only ever lets the agent create ONE thing: a Secret
+  # in its own namespace, and its own code only ever names it via
+  # SENCAI_IDENTITY_SECRET_NAME (configmap.yaml, the same value used
+  # above) — see internal/k8s/identity.go. "patch" is intentionally
+  # omitted — SaveIdentity does a get-then-update, never a patch.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+{{- end }}

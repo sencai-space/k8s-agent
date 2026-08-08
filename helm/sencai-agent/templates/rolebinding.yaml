@@ -1,0 +1,20 @@
+{{- if .Values.rbac.create -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-sencai-agent-identity
+  namespace: {{ .Values.sencai.namespace | default "sencai-system" }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-sencai-agent-identity
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccount.name | default "sencai-agent" }}
+    namespace: {{ .Values.sencai.namespace | default "sencai-system" }}
+{{- end }}

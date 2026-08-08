@@ -25,6 +25,17 @@
 # independent registrations of the same cluster, each with its own
 # connection token, all reporting identical numbers. One replica is
 # correct and sufficient.
+#
+# Identity persistence (2026-08-08): after its first successful
+# registration, the agent writes its own agentId + connectionToken into a
+# second Secret, "sencai-agent-identity" (created/updated by the agent
+# itself — the Role/RoleBinding below grant exactly that, nothing more).
+# You never create or edit this Secret by hand. It exists so a pod restart
+# (rollout, node drain, OOM kill, eviction, ...) reuses the same backend
+# record instead of registering a brand-new one every time — without it,
+# a restart after the registration token above expires (default 24h, max
+# 7 days) would crash-loop forever, since re-registering with an expired
+# token can never succeed.
 
 ---
 apiVersion: v1
@@ -63,17 +74,63 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
-  # Service counts only — no "get" (SEC-259, see pods above)
+  # services/deployments/daemonsets were REMOVED here (2026-08-08) — a
+  # direct grep of sencai-agent's internal/k8s/collector.go confirmed it
+  # calls only Nodes().List(), Pods(NamespaceAll).List(), and
+  # Namespaces().List() (plus Discovery().ServerVersion(), which needs no
+  # RBAC rule at all). Nothing anywhere in this agent's source ever reads
+  # a Service, Deployment, or DaemonSet object — these three grants were
+  # unused standing privilege from day one, not a functional change here.
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sencai-agent-identity
+  namespace: sencai-system
+  labels:
+    app.kubernetes.io/name: sencai-agent
+rules:
+  # Identity persistence (agentId + connectionToken) across pod restarts —
+  # see sencai-agent's internal/k8s/identity.go doc comment for why: without
+  # this, every restart re-registers as a brand-new cluster, and a restart
+  # after the one-time registration token's TTL (default 24h, max 7d)
+  # expires would crash-loop forever, since re-registering with an expired
+  # token can never succeed. Namespace-scoped Role, not a ClusterRole, and
+  # restricted to exactly ONE named Secret via resourceNames (SEC-259-style
+  # narrowing — same discipline as the ClusterRole above).
   - apiGroups: [""]
-    resources: ["services"]
-    verbs: ["list", "watch"]
-  # Deployment counts and readiness — no "get" (SEC-259, see pods above)
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["list", "watch"]
-  - apiGroups: ["apps"]
-    resources: ["daemonsets"]
-    verbs: ["get", "list", "watch"]
+    resources: ["secrets"]
+    resourceNames: ["sencai-agent-identity"]
+    verbs: ["get", "update"]
+  # "create" cannot be scoped by resourceNames — Kubernetes RBAC only
+  # supports resourceNames restriction on get/update/patch/delete, since
+  # the object doesn't exist yet for the API server to match against on
+  # create. This still only ever lets the agent create ONE thing: a Secret
+  # in its own namespace, and its own code only ever names it
+  # "sencai-agent-identity" (see internal/k8s/identity.go). "patch" is
+  # intentionally omitted — SaveIdentity does a get-then-update, never a
+  # patch.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sencai-agent-identity
+  namespace: sencai-system
+  labels:
+    app.kubernetes.io/name: sencai-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sencai-agent-identity
+subjects:
+  - kind: ServiceAccount
+    name: sencai-agent
+    namespace: sencai-system
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -106,6 +163,7 @@ data:
   SENCAI_NAMESPACE: "sencai-system"
   SENCAI_ORGANISATION_ID: ""                       # Organisation document ID from Sencai (required)
   SENCAI_HEARTBEAT_INTERVAL: "30"                  # Heartbeat interval in seconds
+  SENCAI_IDENTITY_SECRET_NAME: "sencai-agent-identity" # Secret this agent persists its registration identity into (Role above scopes access to exactly this name)
 
 ---
 # Create this secret manually:

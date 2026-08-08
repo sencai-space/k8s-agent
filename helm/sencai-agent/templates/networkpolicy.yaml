@@ -1,5 +1,5 @@
 {{- if .Values.networkPolicy.create -}}
-# SEC-265: default-deny egress for the agent DaemonSet. The agent is
+# SEC-265: default-deny egress for the agent Deployment. The agent is
 # cluster-privileged (read-only ClusterRole across pods/services/deployments),
 # so an unrestricted egress path is a lateral-movement / exfiltration risk if
 # the container is ever compromised. Only DNS + HTTPS egress (Sencai platform

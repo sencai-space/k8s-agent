@@ -6,6 +6,15 @@ image:
   tag: dev-latest
   pullPolicy: IfNotPresent
 
+# Number of agent pod replicas. Keep at 1: the agent reports cluster-wide
+# metrics (node/pod/namespace counts read from the API server), not
+# anything scoped to a particular node or pod — running more than one
+# would just produce duplicate cluster registrations reporting identical
+# numbers. This workload used to be a DaemonSet (one pod per node); that
+# produced exactly that duplication, one registration per node, and is why
+# it was changed to a single-replica Deployment.
+replicaCount: 1
+
 # Sencai platform connection settings
 sencai:
   # URL of the Sencai platform API (required)
@@ -15,7 +24,7 @@ sencai:
   registrationToken: ""
   # Human-readable cluster name shown in the dashboard (required)
   clusterName: ""
-  # Namespace where the DaemonSet will be deployed
+  # Namespace where the agent will be deployed
   namespace: sencai-system
   # Organisation document ID to scope this cluster to (required)
   organisationId: ""
@@ -58,7 +67,7 @@ serviceAccount:
   name: sencai-agent
   annotations: {}
 
-# DaemonSet resource limits and requests
+# Resource limits and requests
 resources:
   limits:
     memory: 128Mi
@@ -67,7 +76,13 @@ resources:
     memory: 64Mi
     cpu: 50m
 
-# Node tolerations — allow the DaemonSet to run on all nodes including masters
+# Node tolerations. Kept by default even though this is a single-replica
+# Deployment, not a per-node DaemonSet: on a small or single-node cluster
+# the only schedulable node may be a control-plane node, and this pod only
+# talks to the API server, so tolerating the taint costs nothing and keeps
+# the agent deployable there without an extra override. Set to [] if your
+# cluster has dedicated worker nodes and you'd rather keep the agent off
+# control-plane nodes.
 tolerations:
   - key: node-role.kubernetes.io/master
     operator: Exists
@@ -82,7 +97,7 @@ nodeSelector: {}
 # Pod affinity/anti-affinity
 affinity: {}
 
-# Security context for the DaemonSet pods
+# Security context for the agent pod
 securityContext:
   runAsNonRoot: true
   runAsUser: 1000
@@ -99,11 +114,15 @@ hostPID: false
 hostNetwork: false
 hostIPC: false
 
-# Update strategy
-updateStrategy:
+# Deployment rollout strategy. maxUnavailable: 0 / maxSurge: 1 — with a
+# single replica, surging a new pod before terminating the old one keeps a
+# heartbeat flowing continuously through the rollout instead of dropping to
+# zero running pods mid-update.
+strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
+    maxUnavailable: 0
+    maxSurge: 1
 
 # Extra environment variables to inject into the agent container
 extraEnv: []
@@ -125,5 +144,5 @@ podLabels: {}
 # Pod annotations
 podAnnotations: {}
 
-# Priority class for the DaemonSet pods
+# Priority class for the agent pod
 priorityClassName: ""

@@ -1,5 +1,5 @@
 apiVersion: apps/v1
-kind: DaemonSet
+kind: Deployment
 metadata:
   name: {{ .Release.Name }}-sencai-agent
   namespace: {{ .Values.sencai.namespace | default "sencai-system" }}
@@ -17,12 +17,18 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
+  # Always 1 — the agent reports cluster-wide metrics (node/pod/namespace
+  # counts read straight from the API server), never anything scoped to the
+  # node it happens to run on. Running more than one replica (or, as this
+  # workload originally shipped, one-per-node via a DaemonSet) just produces
+  # N duplicate cluster registrations reporting identical numbers.
+  replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Chart.Name }}
       app.kubernetes.io/instance: {{ .Release.Name }}
-  updateStrategy:
-    {{- toYaml .Values.updateStrategy | nindent 4 }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
   template:
     metadata:
       labels:

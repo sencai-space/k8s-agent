@@ -2,14 +2,14 @@ apiVersion: v2
 name: sencai-agent
 description: Sencai Fleet Agent for Kubernetes clusters
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "0.1.0"
 keywords:
   - sencai
   - fleet
   - kubernetes
   - monitoring
-  - daemonset
+  - deployment
 home: https://sencai.space
 sources:
   - https://github.com/sencai/sencai-agent

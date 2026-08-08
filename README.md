@@ -1,12 +1,14 @@
 # k8s-agent — Sencai Kubernetes Fleet Agent (deployment artifacts)
 
-Helm chart + flat-manifest deployment artifacts for the Sencai Kubernetes Fleet Agent DaemonSet (F2.AGT.10).
+Helm chart + flat-manifest deployment artifacts for the Sencai Kubernetes Fleet Agent (F2.AGT.10).
 
-> **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-daemonset.yaml`) that deploy the already-built container image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go, `cmd/k8sagent/` — a separate build target/image from that repo's own host-fleet `sencai-agent` binary). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.
+> **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-deployment.yaml`) that deploy the already-built container image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go, `cmd/k8sagent/` — a separate build target/image from that repo's own host-fleet `sencai-agent` binary). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.
 
 ## Overview
 
-The Sencai K8s Agent runs as a DaemonSet on every node in your Kubernetes cluster and reports cluster metrics (node count, pod count, namespace count, Kubernetes version) to the Sencai platform every 30 seconds.
+The Sencai K8s Agent runs as a single-replica `Deployment` in your Kubernetes cluster and reports cluster metrics (node count, pod count, namespace count, Kubernetes version) to the Sencai platform every 30 seconds.
+
+> **Deployment, not DaemonSet.** This workload used to be a per-node DaemonSet; that was wrong. The agent reads cluster-wide state (node/pod/namespace counts via the Kubernetes API) and never anything scoped to the node it runs on — it doesn't even read its own `NODE_NAME`. A DaemonSet on an N-node cluster produced N independent registrations of the same cluster, each with its own connection token, all reporting identical numbers. One replica is correct and sufficient. See `CHANGELOG.md` for the finding that prompted the switch.
 
 ## Quick Start
 
@@ -41,19 +43,19 @@ kubectl create secret generic sencai-agent-secret \
   --from-literal=registrationToken=<TOKEN> \
   -n sencai-system
 
-# 3. Edit manifest/sencai-agent-daemonset.yaml:
+# 3. Edit manifest/sencai-agent-deployment.yaml:
 #    - Set SENCAI_API_URL, SENCAI_CLUSTER_NAME, SENCAI_ORGANISATION_ID in the ConfigMap
 
 # 4. Apply
-kubectl apply -f manifest/sencai-agent-daemonset.yaml
+kubectl apply -f manifest/sencai-agent-deployment.yaml
 ```
 
 > **Drift risk:** the Helm chart and the flat manifest are maintained **by hand, in parallel** — there is no generation step that keeps them in sync. If you change RBAC verbs, security context, or the NetworkPolicy in one, mirror the change in the other (see Contributing below).
 
 ## Architecture
 
-```
-[K8s Node] sencai-agent DaemonSet Pod
+```text
+[K8s Cluster] sencai-agent Deployment Pod (replicas: 1)
     │  reads K8s API (read-only ClusterRole)
     │  every 30s heartbeat
     ▼
@@ -66,13 +68,13 @@ Sencai Platform (sencai-backend Go k8s-agent CT — Strapi is deprecated/stopped
 Fleet → Kubernetes dashboard
 ```
 
-This repo only produces the left-hand side of the diagram (the DaemonSet deployment). The heartbeat client itself, its retry/backoff logic, and the metrics it collects are implemented in `sencai-agent` (Go). `agent-gateway` handles the separate host-fleet C2 channel (monitoring, patch, inventory, runbooks for on-host agents) — Kubernetes clusters go through the `k8s-agent` content-type heartbeat path shown above (sencai-backend/Go — Strapi is deprecated/stopped), not through `agent-gateway`.
+This repo only produces the left-hand side of the diagram (the Deployment). The heartbeat client itself, its retry/backoff logic, and the metrics it collects are implemented in `sencai-agent` (Go). `agent-gateway` handles the separate host-fleet C2 channel (monitoring, patch, inventory, runbooks for on-host agents) — Kubernetes clusters go through the `k8s-agent` content-type heartbeat path shown above (sencai-backend/Go — Strapi is deprecated/stopped), not through `agent-gateway`.
 
 ## Compatibility matrix
 
 | Requirement | Minimum / tested |
 |-------------|-------------------|
-| Kubernetes | 1.24+ (uses standard `apps/v1` DaemonSet, `networking.k8s.io/v1` NetworkPolicy — no alpha APIs) |
+| Kubernetes | 1.24+ (uses standard `apps/v1` Deployment, `networking.k8s.io/v1` NetworkPolicy — no alpha APIs) |
 | Helm | 3.14+ (CI pins `azure/setup-helm@v4` at `v3.14.0`) |
 | CNI / NetworkPolicy enforcement | Requires a CNI that enforces `NetworkPolicy` egress rules (e.g. Calico, Cilium) — see Troubleshooting below if using a CNI without egress enforcement (e.g. stock kubenet/flannel) |
 | Container runtime | Any (no runtime-specific assumptions in the chart) |
@@ -153,10 +155,10 @@ Check that `sencai.apiUrl`, `sencai.registrationToken`, and `sencai.organisation
 
 ## Contributing / keeping the chart and flat manifest in sync
 
-The Helm chart (`helm/sencai-agent/`) and the flat manifest (`manifest/sencai-agent-daemonset.yaml`) are **hand-maintained in parallel** — nothing generates one from the other. When changing:
+The Helm chart (`helm/sencai-agent/`) and the flat manifest (`manifest/sencai-agent-deployment.yaml`) are **hand-maintained in parallel** — nothing generates one from the other. When changing:
 
 - **RBAC verbs** — update `templates/clusterrole.yaml` **and** the ClusterRole block in the flat manifest.
-- **Security context / seccomp / capabilities** — update `templates/daemonset.yaml` **and** the flat manifest's pod spec.
+- **Security context / seccomp / capabilities** — update `templates/deployment.yaml` **and** the flat manifest's pod spec.
 - **NetworkPolicy** — the flat manifest currently has no NetworkPolicy equivalent; note this explicitly in your PR if you add one, or document the gap.
 
 Bump `helm/sencai-agent/Chart.yaml` `version` (chart packaging version) on every user-facing chart change, and `appVersion` when it tracks a new `sencai-agent` release. Record all changes under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog format), per monorepo convention.
@@ -168,7 +170,7 @@ Bump `helm/sencai-agent/Chart.yaml` `version` (chart packaging version) on every
 helm uninstall sencai-agent -n sencai-system
 
 # Without Helm
-kubectl delete -f manifest/sencai-agent-daemonset.yaml
+kubectl delete -f manifest/sencai-agent-deployment.yaml
 kubectl delete secret sencai-agent-secret -n sencai-system
 ```
 
@@ -181,5 +183,5 @@ After uninstalling, the cluster record in the Sencai dashboard will transition t
 | | |
 |---|---|
 | **CI/CD** | GitHub Actions `ci.yml` on push to `dev`: single `helm-lint` job (`helm lint ./helm/sencai-agent` via `azure/setup-helm@v4`, Helm v3.14.0) plus a flat-manifest file enumeration check. No image build/push step — this repo has no image of its own to publish. |
-| **Security** | Chart hardens the DaemonSet: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Repo-level Dependency Audit / Gitleaks workflows may currently be failing org-wide for unrelated billing/licensing reasons (see monorepo `CLAUDE.md` known issues) — out of scope for this doc pass. |
+| **Security** | Chart hardens the Deployment: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Repo-level Dependency Audit / Gitleaks workflows may currently be failing org-wide for unrelated billing/licensing reasons (see monorepo `CLAUDE.md` known issues) — out of scope for this doc pass. |
 | **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`ghcr.io/sencai-space/sencai-k8s-agent`) points to the image built (`cmd/k8sagent/`, `Dockerfile.k8sagent`) and published by the sibling `sencai-agent` repo. |

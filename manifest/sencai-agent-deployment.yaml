@@ -14,9 +14,17 @@
 #      SENCAI_ORGANISATION_ID to match your environment.
 #
 #   4. Apply:
-#      kubectl apply -f sencai-agent-daemonset.yaml
+#      kubectl apply -f sencai-agent-deployment.yaml
 #
 # For Helm-based installation see ../helm/sencai-agent/
+#
+# Why a Deployment and not a DaemonSet: the agent reports cluster-wide
+# metrics (node/pod/namespace counts via the Kubernetes API), not anything
+# specific to the node it happens to run on — it never reads its own
+# NODE_NAME or spec.nodeName. A DaemonSet on an N-node cluster produces N
+# independent registrations of the same cluster, each with its own
+# connection token, all reporting identical numbers. One replica is
+# correct and sufficient.
 
 ---
 apiVersion: v1
@@ -109,7 +117,7 @@ data:
 
 ---
 apiVersion: apps/v1
-kind: DaemonSet
+kind: Deployment
 metadata:
   name: sencai-agent
   namespace: sencai-system
@@ -118,13 +126,20 @@ metadata:
     app.kubernetes.io/version: "0.1.0"
     app.kubernetes.io/component: agent
 spec:
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: sencai-agent
-  updateStrategy:
+  strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxUnavailable: 1
+      # maxUnavailable: 0 / maxSurge: 1 — with a single replica, the default
+      # (maxUnavailable: 25% rounds down to 0 anyway on some versions, but
+      # don't rely on that) would still risk a gap between the old pod
+      # terminating and the new one becoming ready. Surging first keeps a
+      # heartbeat flowing continuously through the rollout.
+      maxUnavailable: 0
+      maxSurge: 1
   template:
     metadata:
       labels:
@@ -140,6 +155,12 @@ spec:
         runAsUser: 1000
         seccompProfile:
           type: RuntimeDefault
+      # Kept even though this is no longer a per-node DaemonSet: on a small
+      # or single-node cluster the only schedulable node may be a
+      # control-plane node, and this pod only needs to reach the API
+      # server, not any specific node's workload. Tolerating the taint
+      # costs nothing here and keeps the agent deployable on those
+      # clusters without an extra values override.
       tolerations:
         - key: node-role.kubernetes.io/master
           operator: Exists

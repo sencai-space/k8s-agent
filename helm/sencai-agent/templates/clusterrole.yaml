@@ -30,7 +30,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["list", "watch"]
-  # DaemonSet self-inspection
+  # Read access to DaemonSet objects in the cluster — a resource type this
+  # ClusterRole grants access to, unrelated to this workload's own kind
+  # (the agent itself runs as a Deployment, not a DaemonSet)
   - apiGroups: ["apps"]
     resources: ["daemonsets"]
     verbs: ["get", "list", "watch"]

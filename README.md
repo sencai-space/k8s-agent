@@ -2,7 +2,7 @@
 
 Helm chart + flat-manifest deployment artifacts for the Sencai Kubernetes Fleet Agent DaemonSet (F2.AGT.10).
 
-> **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-daemonset.yaml`) that deploy the already-built container image `ghcr.io/sencai/sencai-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.
+> **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-daemonset.yaml`) that deploy the already-built container image `ghcr.io/sencai-space/sencai-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.
 
 ## Overview
 
@@ -99,7 +99,7 @@ secret references). (SEC-259)
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `image.repository` | Agent container image | `ghcr.io/sencai/sencai-agent` |
+| `image.repository` | Agent container image | `ghcr.io/sencai-space/sencai-agent` |
 | `image.tag` | Image tag | `dev-latest` |
 | `sencai.apiUrl` | Sencai platform API URL | `https://app.sencai.space` |
 | `sencai.registrationToken` | Registration token (required) | `""` |
@@ -182,4 +182,4 @@ After uninstalling, the cluster record in the Sencai dashboard will transition t
 |---|---|
 | **CI/CD** | GitHub Actions `ci.yml` on push to `dev`: single `helm-lint` job (`helm lint ./helm/sencai-agent` via `azure/setup-helm@v4`, Helm v3.14.0) plus a flat-manifest file enumeration check. No image build/push step — this repo has no image of its own to publish. |
 | **Security** | Chart hardens the DaemonSet: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Repo-level Dependency Audit / Gitleaks workflows may currently be failing org-wide for unrelated billing/licensing reasons (see monorepo `CLAUDE.md` known issues) — out of scope for this doc pass. |
-| **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`ghcr.io/sencai/sencai-agent`) points to the image built and published by the sibling `sencai-agent` repo. |
+| **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`ghcr.io/sencai-space/sencai-agent`) points to the image built and published by the sibling `sencai-agent` repo. |

@@ -8,6 +8,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Fixed (the deployed image path did not exist — k8s-agent was undeployable, 2026-08-08)
+
+- **Every reference pointed at `ghcr.io/sencai/sencai-agent`, which does not exist.** The
+  platform's registry org is `sencai-space`, not `sencai`. Verified both directions with
+  `docker manifest inspect`: `ghcr.io/sencai/sencai-agent:dev-latest` fails to resolve, while
+  `ghcr.io/sencai-space/sencai-agent:dev-latest` returns a real manifest. Anyone applying this
+  chart or manifest got a guaranteed `ImagePullBackOff` — the agent could never have run.
+- Corrected in all 9 occurrences across 6 files: the two that are functional
+  (`manifest/sencai-agent-daemonset.yaml`, `helm/sencai-agent/values.yaml`), `renovate.json`
+  (which had therefore been silently tracking a nonexistent image and could never have proposed
+  an update), and the documentation in `README.md`, `CLAUDE.md`, `CHANGELOG.md`.
+- **Why it went unnoticed:** this repo ships no application code and has no CI that deploys the
+  chart, so nothing ever resolved the reference. A one-character-class difference in a string
+  that only fails at `kubectl apply` time is invisible to every check that runs here.
+- Manifest re-validated after the change (7 documents: Namespace, ServiceAccount, ClusterRole,
+  ClusterRoleBinding, ConfigMap, DaemonSet).
+- Found while assessing readiness for the LiveSystems demo, whose "read and manage the running
+  Kubernetes stack" segment depends entirely on this agent being deployable.
+
+
 ### Fixed
 
 - **Missing registration Secret in Helm chart (B.4, sencai-e2e TESTING-RESULTS-COVERAGE.md).**
@@ -30,7 +50,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Added
 
-- **Renovate for Docker image tracking (F4.SECOPS.03).** New `renovate.json` (Helm-chart-only directory, no `package.json`/`Dockerfile` — `docker` manager only, tracks the `ghcr.io/sencai/sencai-agent` image tag referenced in `helm/sencai-agent/values.yaml` and `manifest/sencai-agent-daemonset.yaml`).
+- **Renovate for Docker image tracking (F4.SECOPS.03).** New `renovate.json` (Helm-chart-only directory, no `package.json`/`Dockerfile` — `docker` manager only, tracks the `ghcr.io/sencai-space/sencai-agent` image tag referenced in `helm/sencai-agent/values.yaml` and `manifest/sencai-agent-daemonset.yaml`).
 
 - **Default-deny egress NetworkPolicy (SEC-265).** New `templates/networkpolicy.yaml`
   in the Helm chart restricts DaemonSet pod egress to DNS (53) and HTTPS (443)

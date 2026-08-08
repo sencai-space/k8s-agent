@@ -149,7 +149,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: sencai-agent
-          image: ghcr.io/sencai/sencai-agent:dev-latest
+          image: ghcr.io/sencai-space/sencai-agent:dev-latest
           imagePullPolicy: IfNotPresent
           securityContext:
             readOnlyRootFilesystem: true

@@ -2,7 +2,7 @@
 # Override these values via --set or a custom values.yaml file.
 
 image:
-  repository: ghcr.io/sencai/sencai-agent
+  repository: ghcr.io/sencai-space/sencai-agent
   tag: dev-latest
   pullPolicy: IfNotPresent
 

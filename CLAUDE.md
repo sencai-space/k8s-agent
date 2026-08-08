@@ -18,7 +18,7 @@ skutečná Go binárka a její zdrojový kód žijí v sourozeneckém repu
 [`sencai-agent`](../sencai-agent) (má vlastní `go.mod`, `README.md`,
 `CLAUDE.md`). Tento repo pouze:
 
-1. Balí již vybuildovaný image `ghcr.io/sencai/sencai-agent:dev-latest`
+1. Balí již vybuildovaný image `ghcr.io/sencai-space/sencai-agent:dev-latest`
    (publikovaný ze `sencai-agent`) do Helm chartu (`helm/sencai-agent/`).
 2. Nabízí alternativní jednosouborový manifest bez Helmu
    (`manifest/sencai-agent-daemonset.yaml`).
@@ -48,7 +48,7 @@ k8s-agent/
 ├── manifest/
 │   └── sencai-agent-daemonset.yaml  # flat single-file alternativa (bez Helmu)
 ├── .github/workflows/ci.yml     # helm-lint job
-├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai/sencai-agent (F4.SECOPS.03)
+├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-agent (F4.SECOPS.03)
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -67,7 +67,7 @@ nebuilduje, jen se aplikuje na cluster.
 | Workload | Kubernetes `DaemonSet` (`apps/v1`) |
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only, verby zúžené o `get` na pods/services/deployments — SEC-259) |
 | Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress, jen DNS (53) + HTTPS (443) — SEC-265 |
-| Image | `ghcr.io/sencai/sencai-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (ne odsud) |
+| Image | `ghcr.io/sencai-space/sencai-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (ne odsud) |
 | CI | GitHub Actions, `.github/workflows/ci.yml`, job `helm-lint` (helm v3.14.0 přes `azure/setup-helm@v4`) |
 
 ---

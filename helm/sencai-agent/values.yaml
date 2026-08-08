@@ -4,7 +4,11 @@
 image:
   repository: ghcr.io/sencai-space/sencai-k8s-agent
   tag: dev-latest
-  pullPolicy: IfNotPresent
+  # Always, protože výchozí tag výše (`dev-latest`) je POHYBLIVÝ. S IfNotPresent
+  # si uzel nechá první stažený image navždy, nová verze se nikdy nenasadí a
+  # rollout přitom skončí "úspěšně" — chyba se neprojeví nikde než v chování.
+  # Kdo si připne konkrétní verzi, může si to přepnout na IfNotPresent.
+  pullPolicy: Always
 
 # Number of agent pod replicas. Keep at 1: the agent reports cluster-wide
 # metrics (node/pod/namespace counts read from the API server), not

@@ -8,6 +8,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Fixed
+
+- `imagePullPolicy` přepnuta na `Always` v manifestu i v Helm values. Výchozí tag je
+  `dev-latest`, tedy pohyblivý — s `IfNotPresent` si uzel nechá první stažený image
+  navždy a nová verze se nikdy nenasadí. Zákeřné na tom je, že `rollout` skončí
+  úspěšně a nic to neohlásí; poznáš to jedině podle toho, že se chování nezměnilo.
+  Narazili jsme na to 2026-08-09 při ověřování perzistence identity: pod běžel starý
+  build a chvíli to vypadalo jako chyba v novém kódu. Kdo si připne konkrétní verzi,
+  může si `IfNotPresent` vrátit — u neměnného tagu je správně.
+
+
 ### Added
 
 - **Namespace-scoped `Role`/`RoleBinding` pro perzistenci identity agenta (uzavírá CrashLoopBackOff nález, 2026-08-08).** Agent dřív neukládal svou registrační identitu (`agentId`+`connectionToken`) nikam mimo paměť procesu — každý restart podu (rollout, upgrade uzlu, OOM kill, evikce) se registroval od nuly. Registrační token má výchozí TTL 24 h (strop 7 dní, viz `sencai-backend/internal/k8sagent/regtoken.go`), takže restart po expiraci tokenu končil `Fatalf`/exit 1 na permanentně odmítnuté re-registraci — **CrashLoopBackOff, ze kterého se agent sám nikdy nedostal**. `sencai-agent` (`internal/k8s/identity.go`, sourozenecký repo) teď po první úspěšné registraci uloží identitu do Kubernetes Secretu ve vlastním namespace a při startu ji přednostně použije — na registraci sáhne jen když žádná uložená identita není nebo je prokazatelně neplatná (heartbeat vrátí 404). Agent na Secrety dřív neměl žádné právo; nové `Role`+`RoleBinding` (`helm/sencai-agent/templates/role.yaml`+`rolebinding.yaml`, flat manifestu `manifest/sencai-agent-deployment.yaml`) grantují **jen** `get`/`update` na jeden konkrétní, jménem omezený Secret (`resourceNames`) a samostatně `create` (Kubernetes RBAC neumí `resourceNames` omezit na `create` — objekt při vytváření ještě neexistuje, aby ho API server mohl matchnout) — nikdy ClusterRole, nikdy `patch` (agent dělá get-then-update, ne patch). Nové `SENCAI_IDENTITY_SECRET_NAME` v `ConfigMap` (Helm: release-name-prefixed `{{ .Release.Name }}-sencai-agent-identity`; flat manifest: pevné `sencai-agent-identity`) — Role/RoleBinding v obou artefaktech odkazují na identický název. Chart `version` bump `0.3.0` → `0.4.0`.

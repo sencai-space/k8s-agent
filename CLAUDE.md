@@ -18,8 +18,10 @@ skutečná Go binárka a její zdrojový kód žijí v sourozeneckém repu
 [`sencai-agent`](../sencai-agent) (má vlastní `go.mod`, `README.md`,
 `CLAUDE.md`). Tento repo pouze:
 
-1. Balí již vybuildovaný image `ghcr.io/sencai-space/sencai-agent:dev-latest`
-   (publikovaný ze `sencai-agent`) do Helm chartu (`helm/sencai-agent/`).
+1. Balí již vybuildovaný image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`
+   (publikovaný ze `sencai-agent`, `cmd/k8sagent/` — samostatná binárka od
+   host-fleet `sencai-agent` image, viz „Nezaměňovat s `agent-gateway`" níže)
+   do Helm chartu (`helm/sencai-agent/`).
 2. Nabízí alternativní jednosouborový manifest bez Helmu
    (`manifest/sencai-agent-daemonset.yaml`).
 
@@ -48,7 +50,7 @@ k8s-agent/
 ├── manifest/
 │   └── sencai-agent-daemonset.yaml  # flat single-file alternativa (bez Helmu)
 ├── .github/workflows/ci.yml     # helm-lint job
-├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-agent (F4.SECOPS.03)
+├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-k8s-agent (F4.SECOPS.03)
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -67,7 +69,7 @@ nebuilduje, jen se aplikuje na cluster.
 | Workload | Kubernetes `DaemonSet` (`apps/v1`) |
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only, verby zúžené o `get` na pods/services/deployments — SEC-259) |
 | Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress, jen DNS (53) + HTTPS (443) — SEC-265 |
-| Image | `ghcr.io/sencai-space/sencai-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (ne odsud) |
+| Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/`, ne odsud) |
 | CI | GitHub Actions, `.github/workflows/ci.yml`, job `helm-lint` (helm v3.14.0 přes `azure/setup-helm@v4`) |
 
 ---
@@ -130,8 +132,9 @@ z míst, kde už bylo několik nálezů (SEC-259/264/265) opraveno.
 
 ## Kam jinam se podívat
 
-- **`sencai-agent`** — Go zdrojový kód agenta (binárka publikovaná jako image,
-  který tento chart nasazuje), vlastní README/CLAUDE.md
+- **`sencai-agent`** — Go zdrojový kód agenta; `cmd/k8sagent/` je ta binárka
+  publikovaná jako image, který tento chart nasazuje (`sencai-k8s-agent`,
+  jiná binárka/image než hlavní host-fleet `sencai-agent`), vlastní README/CLAUDE.md
 - **`agent-gateway`** — C2 brána pro **host-fleet** agenty (jiná cesta než
   Kubernetes clustery, nezaměňovat)
 - Root `CLAUDE.md` (`/home/lenovo/Desktop/Sencai/code/CLAUDE.md`) — celkový

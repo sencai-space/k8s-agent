@@ -10,13 +10,31 @@
 #        --from-literal=registrationToken=<TOKEN> \
 #        -n sencai-system
 #
-#   3. Edit the ConfigMap below: set SENCAI_API_URL, SENCAI_CLUSTER_NAME,
-#      SENCAI_ORGANISATION_ID to match your environment.
+#   3. Edit the ConfigMap below: set SENCAI_API_URL and SENCAI_CLUSTER_NAME
+#      to match your environment. (SENCAI_ORGANISATION_ID is OPTIONAL — see
+#      the note on that key.)
+#
+#   3b. IF your SENCAI_API_URL uses a port other than 443, edit the
+#      NetworkPolicy's "Sencai platform API" egress rule to match. The two
+#      MUST agree: the policy is default-deny egress, so a port that is not
+#      listed there is a port the agent cannot reach. The Helm chart derives
+#      this from sencai.apiUrl automatically; a flat YAML file cannot, which
+#      is the one thing this file asks you to keep in sync by hand.
+#      Concretely: Sencai's own in-cluster install uses
+#      http://sencai-backend.sencai.svc.cluster.local:8080 and therefore
+#      needs 8080 there, not 443.
 #
 #   4. Apply:
 #      kubectl apply -f sencai-agent-deployment.yaml
 #
 # For Helm-based installation see ../helm/sencai-agent/
+#
+# IMAGE REQUIREMENT (added 2026-08-09 together with the probes below): the
+# liveness/readiness probes target the agent's own /healthz and /readyz
+# endpoints, which exist only in images built from sencai-agent's
+# cmd/k8sagent at or after 2026-08-09. Applying this file with an older
+# image gives you a CrashLoopBackOff caused by the probes, not by the
+# agent. Pull a current image first, or delete both probe blocks.
 #
 # Why a Deployment and not a DaemonSet: the agent reports cluster-wide
 # metrics (node/pod/namespace counts via the Kubernetes API), not anything
@@ -158,12 +176,81 @@ metadata:
   labels:
     app.kubernetes.io/name: sencai-agent
 data:
+  # Changing the PORT here means changing it in the NetworkPolicy below too
+  # (see step 3b in this file's header) — nothing enforces that for you.
   SENCAI_API_URL: "https://app.sencai.space"      # Platform API URL — change if self-hosted
   SENCAI_CLUSTER_NAME: "my-cluster"               # Human-readable cluster name (required)
   SENCAI_NAMESPACE: "sencai-system"
-  SENCAI_ORGANISATION_ID: ""                       # Organisation document ID from Sencai (required)
+  # OPTIONAL, normally left empty. The registration token already
+  # determines the target organisation authoritatively server-side; a value
+  # here is only a consistency check, and sencai-backend rejects the
+  # registration with a 400 if it resolves to a DIFFERENT organisation than
+  # the token's. So a wrong value cannot redirect the cluster elsewhere — it
+  # can only break an otherwise valid registration. (Documented as
+  # "required" until 2026-08-09; the agent has never required it.)
+  SENCAI_ORGANISATION_ID: ""                       # Organisation document ID from Sencai (optional)
   SENCAI_HEARTBEAT_INTERVAL: "30"                  # Heartbeat interval in seconds
   SENCAI_IDENTITY_SECRET_NAME: "sencai-agent-identity" # Secret this agent persists its registration identity into (Role above scopes access to exactly this name)
+  # Listen address for the agent's liveness/readiness endpoints, matching
+  # the probes in the Deployment below. Set to "" to disable the listener —
+  # in which case delete both probe blocks too, or the kubelet will probe a
+  # port nothing is listening on and restart the pod forever.
+  SENCAI_HEALTH_ADDR: ":8081"
+
+---
+# Default-deny egress (SEC-265) — mirrors helm/sencai-agent/templates/networkpolicy.yaml.
+# This file had no NetworkPolicy at all until 2026-08-09, which is the only
+# reason Sencai's own in-cluster install (SENCAI_API_URL on port 8080) ever
+# worked: the chart's policy would have blocked it, and nobody noticed
+# because the two artifacts had drifted.
+#
+# The three destinations below are what the agent actually needs:
+#
+#   1. DNS (53, UDP+TCP), to any destination — no `to` selector, so this
+#      also covers a NodeLocal DNSCache on a link-local node address, which
+#      no pod/namespace selector can match.
+#   2. The Sencai platform API. 443 matches the ConfigMap default above;
+#      CHANGE IT IF YOU CHANGED THE URL'S PORT (header step 3b).
+#   3. The Kubernetes API server, without which the agent has nothing to
+#      report. Port-scoped rather than destination-scoped on purpose: on
+#      GKE/EKS/AKS the control plane is outside the cluster with no pod to
+#      select, and on kubeadm/k3s/Talos it answers from the node IP on 6443
+#      — a namespaceSelector cannot express either. Narrow the rule with an
+#      ipBlock for your real control-plane CIDR if you know it.
+#
+# policyTypes lists Egress only: an ingress default-deny would block the
+# kubelet's probes (they come from the node IP) and mark the pod NotReady
+# for a reason that looks like an application fault.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sencai-agent
+  namespace: sencai-system
+  labels:
+    app.kubernetes.io/name: sencai-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sencai-agent
+  policyTypes:
+    - Egress
+  egress:
+    # 1. DNS
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. Sencai platform API — keep in sync with SENCAI_API_URL's port
+    - ports:
+        - protocol: TCP
+          port: 443
+    # 3. Kubernetes API server
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443
 
 ---
 # Create this secret manually:
@@ -254,6 +341,43 @@ spec:
                 secretKeyRef:
                   name: sencai-agent-secret
                   key: registrationToken
+          ports:
+            # Only the kubelet talks to this port — there is no Service.
+            # Named so the probes below cannot drift from it.
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          # Both probes answer from the agent's real recorded state (see
+          # sencai-agent's internal/k8s/health.go), never a static 200 — a
+          # probe that always passes would reproduce this workload's own
+          # worst bug: a container Running, reporting healthy, doing nothing.
+          #
+          # Liveness deliberately does NOT depend on the backend being
+          # reachable. It fails only when the register→heartbeat loop has
+          # stopped advancing at all, which a restart genuinely fixes;
+          # tying it to a remote dependency would turn one backend outage
+          # into a fleet-wide crash loop.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 4
+          # Readiness is the operationally interesting one: registered AND
+          # heartbeats being accepted. Failing it marks the pod NotReady
+          # without restarting it, and (with maxUnavailable: 0 / maxSurge: 1
+          # above) stops a rollout from replacing a working pod with a
+          # broken one.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
           resources:
             limits:
               memory: 128Mi

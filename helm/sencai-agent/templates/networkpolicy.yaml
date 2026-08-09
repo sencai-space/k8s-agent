@@ -1,9 +1,56 @@
 {{- if .Values.networkPolicy.create -}}
+{{- if .Values.networkPolicy.httpsPort -}}
+{{- fail "networkPolicy.httpsPort was removed in chart 0.5.0 — the platform API egress port is now derived from sencai.apiUrl (override with networkPolicy.apiPort). Failing loudly rather than silently ignoring your override." -}}
+{{- end -}}
+{{- $apiPort := include "sencai-agent.apiPort" . -}}
 # SEC-265: default-deny egress for the agent Deployment. The agent is
-# cluster-privileged (read-only ClusterRole across pods/services/deployments),
-# so an unrestricted egress path is a lateral-movement / exfiltration risk if
-# the container is ever compromised. Only DNS + HTTPS egress (Sencai platform
-# API heartbeat/report calls) are permitted by default.
+# cluster-privileged (read-only ClusterRole across nodes/pods/namespaces),
+# so an unrestricted egress path is a lateral-movement / exfiltration risk
+# if the container is ever compromised.
+#
+# The default allow-list below is what the agent ACTUALLY needs to work,
+# not what it was assumed to need. Until chart 0.5.0 this policy allowed
+# only DNS + TCP/443, which silently broke two of the agent's three
+# required destinations:
+#
+#   1. The Kubernetes API server. Not reachable in general on 443 — a
+#      kubeadm/k3s/Talos cluster serves it on 6443, and the ClusterIP for
+#      kubernetes.default.svc is DNAT'd to that endpoint before egress
+#      policy is evaluated by most CNIs, so "443 to anywhere" does not
+#      cover it. Without API access the agent has nothing to report.
+#   2. A self-hosted platform API on a non-443 port — including Sencai's
+#      OWN in-cluster deployment, which points the agent at
+#      http://sencai-backend.sencai.svc.cluster.local:8080. The flat
+#      manifest has never shipped a NetworkPolicy, which is the only
+#      reason that deployment worked and nobody noticed.
+#
+# Why not a namespaceSelector on kube-system for the API server: on GKE,
+# EKS and AKS the control plane is not in the cluster at all (no pod to
+# select), and on kubeadm the apiserver is a hostNetwork static pod whose
+# traffic carries the NODE's IP — which pod/namespace selectors do not
+# match. A selector-based rule would therefore be broken on every managed
+# cluster and unreliable on self-managed ones.
+#
+# Why not `lookup` the real endpoint IP at install time: Helm's lookup
+# returns nothing during `helm template`/`--dry-run`, so the rendered
+# policy would differ from the installed one; and the control-plane
+# endpoint can change (IP rotation, HA failover) long after install,
+# turning a working install into a silent outage. A stale hardcoded IP is
+# a worse failure than a wide port.
+#
+# So the default is port-scoped, not destination-scoped: the API server
+# ports are allowed to any destination, which the operator can narrow to
+# their real control-plane CIDR via networkPolicy.kubeApiServer.cidrs
+# whenever they know it. That keeps the posture meaningfully restrictive
+# (the container still cannot open arbitrary outbound ports) while making
+# a default install actually work.
+#
+# Ingress is deliberately NOT restricted (policyTypes lists Egress only):
+# the kubelet's liveness/readiness probes originate from the node IP, and
+# an ingress default-deny would block them, marking every pod NotReady in
+# a way that looks like an application failure. Restricting ingress would
+# need a node-CIDR allow rule that is as unknowable at render time as the
+# apiserver endpoint.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -22,22 +69,39 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # DNS resolution (kube-dns / CoreDNS), UDP+TCP
-    - to:
-        - namespaceSelector: {}
-      ports:
+    # DNS resolution, UDP+TCP. No `to` selector at all — an egress rule
+    # with only `ports` allows those ports to every destination, which is
+    # what makes this work with a NodeLocal DNSCache (a link-local
+    # 169.254.x.x address on the node, matched by no pod/namespace
+    # selector) as well as an ordinary in-cluster CoreDNS. Port 53 to
+    # anywhere is a far smaller grant than it looks.
+    - ports:
         - protocol: UDP
           port: {{ .Values.networkPolicy.dnsPort | default 53 }}
         - protocol: TCP
           port: {{ .Values.networkPolicy.dnsPort | default 53 }}
-    # HTTPS egress to the Sencai platform API (heartbeat/report calls) and,
-    # for on-prem/self-hosted setups, the agent-gateway endpoint.
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
+    # Sencai platform API (register + heartbeat). The port is derived from
+    # sencai.apiUrl unless networkPolicy.apiPort overrides it, so the
+    # policy follows the endpoint the agent is actually configured to call
+    # instead of assuming 443 — see _helpers.tpl.
+    - ports:
         - protocol: TCP
-          port: {{ .Values.networkPolicy.httpsPort | default 443 }}
+          port: {{ $apiPort }}
+    # Kubernetes API server. See the header above for why this is
+    # port-scoped rather than selector- or lookup-scoped.
+    -
+      {{- if .Values.networkPolicy.kubeApiServer.cidrs }}
+      to:
+        {{- range .Values.networkPolicy.kubeApiServer.cidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      ports:
+        {{- range .Values.networkPolicy.kubeApiServer.ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
     {{- with .Values.networkPolicy.extraEgressRules }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

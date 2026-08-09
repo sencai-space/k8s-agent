@@ -25,12 +25,20 @@ helm install sencai-agent ./helm/sencai-agent \
   --create-namespace \
   --set sencai.apiUrl=https://app.sencai.space \
   --set sencai.registrationToken=<TOKEN_FROM_DASHBOARD> \
-  --set sencai.clusterName=my-production-cluster \
-  --set sencai.organisationId=<ORG_DOCUMENT_ID>
+  --set sencai.clusterName=my-production-cluster
 ```
 
-Obtain `registrationToken` and `organisationId` from the Sencai dashboard:
+Obtain `registrationToken` from the Sencai dashboard:
 **Fleet → Kubernetes → Connect Cluster**.
+
+`sencai.organisationId` is **optional** and normally left unset: the
+registration token already determines the target organisation
+authoritatively server-side. Supplying it is only a consistency check —
+the backend rejects the registration with a `400` if it resolves to a
+different organisation than the token's — so a wrong value cannot
+redirect the cluster anywhere, it can only break a valid registration.
+(This README, `values.yaml` and the flat manifest all called it "required"
+until chart 0.5.0. The agent has never required it.)
 
 ### Without Helm
 
@@ -44,7 +52,12 @@ kubectl create secret generic sencai-agent-secret \
   -n sencai-system
 
 # 3. Edit manifest/sencai-agent-deployment.yaml:
-#    - Set SENCAI_API_URL, SENCAI_CLUSTER_NAME, SENCAI_ORGANISATION_ID in the ConfigMap
+#    - Set SENCAI_API_URL and SENCAI_CLUSTER_NAME in the ConfigMap
+#      (SENCAI_ORGANISATION_ID is optional — see the Helm note above)
+#    - If SENCAI_API_URL uses a port other than 443, set that port in the
+#      NetworkPolicy's "Sencai platform API" egress rule too. The chart
+#      derives this from sencai.apiUrl automatically; a flat YAML file
+#      cannot, and a port missing there is a port the agent cannot reach.
 
 # 4. Apply
 kubectl apply -f manifest/sencai-agent-deployment.yaml
@@ -106,13 +119,18 @@ secret references). (SEC-259)
 | `sencai.apiUrl` | Sencai platform API URL | `https://app.sencai.space` |
 | `sencai.registrationToken` | Registration token (required) | `""` |
 | `sencai.clusterName` | Cluster display name (required) | `""` |
-| `sencai.organisationId` | Organisation document ID (required) | `""` |
+| `sencai.organisationId` | Organisation document ID (**optional** — consistency check only, see Quick Start) | `""` |
 | `sencai.heartbeatIntervalSeconds` | Heartbeat frequency | `30` |
 | `rbac.create` | Create ClusterRole + ClusterRoleBinding | `true` |
-| `networkPolicy.create` | Create default-deny-egress NetworkPolicy (DNS + HTTPS only) | `true` |
-| `networkPolicy.httpsPort` | Egress port for the Sencai platform API / agent-gateway | `443` |
+| `networkPolicy.create` | Create default-deny-egress NetworkPolicy (DNS + platform API + Kubernetes API server) | `true` |
+| `networkPolicy.apiPort` | Egress port for the Sencai platform API. Empty = derive from `sencai.apiUrl` | `""` |
 | `networkPolicy.dnsPort` | Egress port for DNS resolution | `53` |
-| `networkPolicy.extraEgressRules` | Extra raw egress rules (e.g. self-hosted API server CIDR) | `[]` |
+| `networkPolicy.kubeApiServer.ports` | Ports the Kubernetes API server may be reached on | `[443, 6443]` |
+| `networkPolicy.kubeApiServer.cidrs` | Narrow the above to specific control-plane CIDRs. Empty = any destination | `[]` |
+| `networkPolicy.extraEgressRules` | Extra raw egress rules (e.g. an egress proxy) | `[]` |
+| `health.enabled` | Serve `/healthz`+`/readyz` and attach the probes | `true` |
+| `health.port` | Port for the agent's probe listener | `8081` |
+| `health.liveness` / `health.readiness` | Probe timing (`initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`) | see `values.yaml` |
 | `resources.limits.memory` | Memory limit per pod | `128Mi` |
 | `resources.limits.cpu` | CPU limit per pod | `100m` |
 
@@ -124,34 +142,82 @@ secret references). (SEC-259)
 - No host PID, network, or IPC access
 - All Linux capabilities dropped
 - Seccomp profile: `RuntimeDefault` (pod and container level) (SEC-264)
-- Default-deny egress NetworkPolicy: only DNS (53) + HTTPS (443) allowed (SEC-265)
+- Default-deny egress NetworkPolicy (SEC-265): DNS, the Sencai platform API port (derived from `sencai.apiUrl`), and the Kubernetes API server ports — nothing else. Present in the flat manifest too since 2026-08-09; before that it existed only in the chart.
 - Registration token stored in Kubernetes Secret (not ConfigMap)
+
+## Health probes
+
+The agent serves two endpoints on `health.port` (8081), and both deployment
+artifacts wire probes to them:
+
+| Endpoint | Probe | Asks | Fails after |
+|----------|-------|------|-------------|
+| `/healthz` | liveness | Is the register→heartbeat loop advancing at all? | `max(4 × heartbeat interval, 2 min)` with no progress |
+| `/readyz` | readiness | Is the agent registered **and** are its heartbeats being accepted? | no identity, or `max(3 × heartbeat interval, 90s)` with no accepted heartbeat |
+
+Neither returns a static 200 — they answer from the agent's recorded state,
+and the JSON body carries the reason (visible in `kubectl describe pod`).
+Liveness is deliberately **independent of backend reachability**: restarting
+a pod cannot fix a platform outage, and a liveness probe wired to a remote
+dependency turns one incident into a fleet-wide CrashLoopBackOff. Readiness
+is the one that reflects "this agent is doing its job", and with
+`maxUnavailable: 0` / `maxSurge: 1` it also stops a rollout from replacing a
+working pod with one that cannot register.
+
+> **Image requirement:** the endpoints exist only in images built from
+> `sencai-agent`'s `cmd/k8sagent` at or after 2026-08-09. Deploying these
+> probes against an older image produces a CrashLoopBackOff caused by the
+> probes themselves. Set `health.enabled: false` (chart) or delete both
+> probe blocks (flat manifest) if you must pin an older image.
 
 ## Troubleshooting
 
 ### Agent can't reach the Kubernetes API server after enabling the NetworkPolicy
 
-`values.yaml` ships `networkPolicy.create: true` by default, which restricts pod egress to DNS (53) and HTTPS (443) toward the Sencai platform. Access to the in-cluster API server (needed for the ClusterRole-granted reads) normally goes over a separate path that most CNI plugins do not subject to pod/namespace-selector egress rules — but **not all CNIs behave this way**. If the agent pod logs API-server connection errors after install:
+**Fixed by default in chart 0.5.0** — the policy now allows egress to the
+Kubernetes API server ports (443 and 6443) out of the box. Before that it
+allowed only DNS and 443, which broke API-server access on every cluster
+serving it on 6443 (kubeadm, k3s, Talos) and left the agent with nothing to
+report. If you have narrowed `networkPolicy.kubeApiServer.cidrs` and the
+agent logs API-server connection errors:
 
-1. Identify your API server's ClusterIP/CIDR (`kubectl get svc kubernetes -n default`).
-2. Add it to `networkPolicy.extraEgressRules`, e.g.:
-   ```yaml
-   networkPolicy:
-     extraEgressRules:
-       - to:
-           - ipBlock:
-               cidr: 10.0.0.1/32
-         ports:
-           - protocol: TCP
-             port: 6443
-   ```
+1. Identify the real control-plane endpoint (`kubectl get endpoints kubernetes -n default`) — note this is the endpoint IP:port, not the `kubernetes` Service's ClusterIP, because most CNIs evaluate egress policy after DNAT.
+2. Add it to `networkPolicy.kubeApiServer.cidrs`, or clear the list to allow any destination on those ports.
 3. Re-run `helm upgrade`.
+
+Why the default is port-scoped rather than destination-scoped: on GKE/EKS/AKS
+the control plane runs outside the cluster (no pod for a `namespaceSelector`
+to match), and on self-managed clusters the apiserver is a `hostNetwork`
+static pod whose traffic carries the node IP, which pod selectors also do not
+match. A Helm `lookup` of the live endpoint was rejected too — it renders
+empty under `helm template`/`--dry-run`, and a control-plane IP change later
+would silently turn a working install into an outage.
 
 If you don't need the hardened egress posture at all (e.g. isolated test cluster), set `networkPolicy.create: false` — but this is not recommended for production, per SEC-265.
 
+### Agent can't reach the platform API on a non-443 port
+
+The chart derives the allowed egress port from `sencai.apiUrl`, so an
+in-cluster backend such as `http://sencai-backend.sencai.svc.cluster.local:8080`
+works with no extra configuration. Override with `networkPolicy.apiPort`
+only when the port on the wire differs from the port in the URL (an egress
+proxy, for instance).
+
+In the **flat manifest** this is the one thing you must keep in sync by hand:
+edit the NetworkPolicy's "Sencai platform API" egress rule whenever you change
+`SENCAI_API_URL`'s port.
+
 ### Heartbeat never reaches `connected` status in the dashboard
 
-Check that `sencai.apiUrl`, `sencai.registrationToken`, and `sencai.organisationId` are all set correctly (all three are required, empty by default) and that the NetworkPolicy allows HTTPS egress to `sencai.apiUrl`'s host if it differs from the default.
+Check `kubectl get pods -n sencai-system` first — a pod that is `Running` but
+not `READY 1/1` is telling you the agent itself knows it is not working, and
+`kubectl describe pod` will quote the readiness body's reason (not registered
+yet, or no heartbeat accepted for N seconds).
+
+Then check that `sencai.apiUrl` and `sencai.registrationToken` are set
+correctly (`sencai.organisationId` is optional and, if set to the wrong
+organisation, is itself a cause of rejected registrations), and that the
+NetworkPolicy allows egress to `sencai.apiUrl`'s port.
 
 ## Contributing / keeping the chart and flat manifest in sync
 
@@ -159,7 +225,8 @@ The Helm chart (`helm/sencai-agent/`) and the flat manifest (`manifest/sencai-ag
 
 - **RBAC verbs** — update `templates/clusterrole.yaml` **and** the ClusterRole block in the flat manifest.
 - **Security context / seccomp / capabilities** — update `templates/deployment.yaml` **and** the flat manifest's pod spec.
-- **NetworkPolicy** — the flat manifest currently has no NetworkPolicy equivalent; note this explicitly in your PR if you add one, or document the gap.
+- **NetworkPolicy** — both artifacts now ship one (the flat manifest gained its equivalent on 2026-08-09). The chart derives the platform-API port from `sencai.apiUrl`; the flat manifest hardcodes it, so any change to the allowed ports must be made in both, and the flat manifest's header must keep telling operators to match it to their own `SENCAI_API_URL`.
+- **Probes / health** — update `templates/deployment.yaml` **and** the flat manifest's container spec, and keep `SENCAI_HEALTH_ADDR` in both ConfigMaps pointing at the same port the probes target.
 
 Bump `helm/sencai-agent/Chart.yaml` `version` (chart packaging version) on every user-facing chart change, and `appVersion` when it tracks a new `sencai-agent` release. Record all changes under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog format), per monorepo convention.
 

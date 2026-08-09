@@ -19,3 +19,10 @@ data:
   # exactly this name) — release-name-prefixed so multiple releases in the
   # same namespace never collide.
   SENCAI_IDENTITY_SECRET_NAME: {{ printf "%s-sencai-agent-identity" .Release.Name | quote }}
+  # Listen address for the agent's liveness/readiness endpoints. An
+  # EXPLICITLY EMPTY value disables the listener entirely (the agent uses
+  # os.LookupEnv, so "set to empty" and "not set" mean different things) —
+  # which is why health.enabled: false has to render this key rather than
+  # omit it: an omitted key would fall back to the default listener while
+  # the probes were gone, leaving a port open that nothing checks.
+  SENCAI_HEALTH_ADDR: {{ if .Values.health.enabled }}{{ printf ":%v" .Values.health.port | quote }}{{ else }}""{{ end }}

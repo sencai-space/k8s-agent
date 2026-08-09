@@ -21,7 +21,10 @@ replicaCount: 1
 
 # Sencai platform connection settings
 sencai:
-  # URL of the Sencai platform API (required)
+  # URL of the Sencai platform API (required). The NetworkPolicy derives
+  # the agent's egress port from this — an in-cluster install such as
+  # http://sencai-backend.sencai.svc.cluster.local:8080 needs no extra
+  # network configuration.
   apiUrl: https://app.sencai.space
   # Registration token for initial cluster enrollment (required)
   # Obtain from: Fleet → Kubernetes → Connect Cluster
@@ -30,7 +33,19 @@ sencai:
   clusterName: ""
   # Namespace where the agent will be deployed
   namespace: sencai-system
-  # Organisation document ID to scope this cluster to (required)
+  # Organisation document ID — OPTIONAL, and normally left empty.
+  #
+  # The registration token above already determines the target
+  # organisation authoritatively server-side (the org is read off the
+  # token record, never off this field). Supplying a value here is only a
+  # consistency check: sencai-backend's RegisterHandler rejects the
+  # registration with a 400 if it does not resolve to the SAME
+  # organisation the token was minted for. So a wrong value here cannot
+  # redirect the cluster to another org — it can only break an otherwise
+  # valid registration. Documented as "required" until chart 0.5.0, which
+  # was wrong in both directions: the agent has never required it
+  # (internal/k8s/config.go reads it as optional), and setting it wrongly
+  # is strictly worse than leaving it empty.
   organisationId: ""
   # Heartbeat interval in seconds (default: 30)
   heartbeatIntervalSeconds: 30
@@ -40,29 +55,56 @@ rbac:
   # Set to true to create ClusterRole and ClusterRoleBinding
   create: true
 
-# NetworkPolicy — default-deny egress with narrow allow-list (SEC-265).
-# The agent only needs: DNS resolution + HTTPS egress to the Sencai platform
-# API (sencai.apiUrl) for its periodic heartbeat/report calls. Kubernetes API
-# access (for the ClusterRole-granted reads) goes over the in-cluster
-# apiserver endpoint, which is not blocked by egress NetworkPolicies targeting
-# pod/namespace selectors below — most CNI plugins route it separately, but
-# if yours does not, add the apiserver IP/CIDR to extraEgressRules.
+# NetworkPolicy — default-deny egress with a narrow allow-list (SEC-265).
+#
+# The defaults below are the three destinations the agent genuinely needs,
+# and a stock `helm install` produces a working agent with all three
+# allowed. Until chart 0.5.0 this policy allowed only DNS + TCP/443, which
+# left an agent installed with default values unable to reach the
+# Kubernetes API server (typically :6443, and never selectable by
+# pod/namespace selector on a managed cluster) — so it had nothing to
+# report — and unable to reach any platform API not served on 443,
+# including Sencai's own in-cluster backend on :8080. See
+# templates/networkpolicy.yaml's header for the full reasoning, including
+# why namespaceSelector and Helm `lookup` were both rejected.
 networkPolicy:
   # Set to true to create a NetworkPolicy restricting pod egress
   create: true
-  # Port used for HTTPS egress to the Sencai platform API / agent-gateway
-  httpsPort: 443
-  # DNS port (kube-dns / CoreDNS)
+  # DNS port (kube-dns / CoreDNS / NodeLocal DNSCache)
   dnsPort: 53
-  # Extra egress rules appended as-is (e.g. to allow a self-hosted
-  # agent-gateway on a custom port, or the Kubernetes API server CIDR)
+  # Egress port for the Sencai platform API. Empty = derive it from
+  # sencai.apiUrl (explicit :port, else 443 for https / 80 for http),
+  # which is what makes a non-443 self-hosted backend work with no extra
+  # configuration. Set only when the port on the wire differs from the
+  # port in the URL (e.g. an egress proxy).
+  # Replaces the removed `httpsPort`; setting httpsPort now fails the
+  # render with an explanation rather than being silently ignored.
+  apiPort: ""
+  # Kubernetes API server egress. Ports rather than destinations, because
+  # the endpoint is genuinely unknowable at render time: managed control
+  # planes (GKE/EKS/AKS) live outside the cluster with no pod to select,
+  # and self-managed ones answer from the node IP.
+  kubeApiServer:
+    # 443 covers managed clusters and any apiserver behind an LB; 6443 is
+    # the kubeadm/k3s/Talos default.
+    ports:
+      - 443
+      - 6443
+    # Narrow the above to your real control-plane CIDR(s) if you know
+    # them — recommended for production, but deliberately empty by
+    # default so that a default install works. Empty = any destination on
+    # the ports above.
+    cidrs: []
+    # - 10.0.0.1/32
+  # Extra egress rules appended as-is (e.g. an HTTP proxy, or a
+  # self-hosted agent-gateway on a custom port)
   extraEgressRules: []
   # - to:
   #     - ipBlock:
   #         cidr: 10.0.0.1/32
   #   ports:
   #     - protocol: TCP
-  #       port: 6443
+  #       port: 3128
 
 # Service account settings
 serviceAccount:
@@ -70,6 +112,47 @@ serviceAccount:
   create: true
   name: sencai-agent
   annotations: {}
+
+# Liveness / readiness probes.
+#
+# The agent binary serves /healthz and /readyz on health.port (see
+# sencai-agent's internal/k8s/health.go). Both answer from real recorded
+# state — a static 200 would be worse than no probe at all, since the
+# exact failure this workload has already had once is "container Running,
+# reported healthy, doing nothing".
+#
+#   /healthz (liveness)  — is the register→heartbeat loop advancing?
+#                          Deliberately independent of backend
+#                          reachability: restarting cannot fix a backend
+#                          outage, and a liveness probe that says
+#                          otherwise turns one incident into a fleet-wide
+#                          crash loop.
+#   /readyz  (readiness) — is the agent registered AND getting heartbeats
+#                          accepted? Failing marks the pod NotReady
+#                          without restarting it, and (with
+#                          maxUnavailable: 0 / maxSurge: 1 above) stalls a
+#                          rollout that would replace a working pod with a
+#                          broken one.
+#
+# Setting health.enabled: false removes both probes AND disables the
+# listener (SENCAI_HEALTH_ADDR is set to empty in the ConfigMap) — the two
+# must move together, or the kubelet probes a port nothing is listening on.
+health:
+  enabled: true
+  port: 8081
+  liveness:
+    initialDelaySeconds: 10
+    periodSeconds: 30
+    timeoutSeconds: 5
+    # 4 × 30s on top of the agent's own 2-minute-minimum "no progress"
+    # window — a restart is a real intervention, so it should take a
+    # sustained failure, not one slow response.
+    failureThreshold: 4
+  readiness:
+    initialDelaySeconds: 5
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
 
 # Resource limits and requests
 resources:

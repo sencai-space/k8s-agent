@@ -152,9 +152,25 @@ absent: `SaveIdentity` does a get-then-update, never a patch.
 After its first successful registration the agent writes its own
 `agentId` + `connectionToken` into a second Secret (`sencai-agent-identity`
 in the flat manifest, `<release>-sencai-agent-identity` under Helm) and
-prefers that identity on every subsequent start. It only calls `/register`
-when no stored identity exists or the stored one is provably invalid (a
-heartbeat returning 404). **You never create or edit this Secret by hand.**
+prefers that identity on every subsequent start. **You never create or edit
+this Secret by hand.**
+
+It calls `/register` in three cases, not two (`sencai-agent`'s
+`internal/k8s/agent.go`, `Run`):
+
+1. **No stored identity** — the Secret does not exist yet, or holds only one
+   of the two keys (see the partial-write note at the end of this section).
+2. **The stored identity is rejected** — a heartbeat comes back `404`. The
+   client treats `401`/`403` identically as defense-in-depth, though today's
+   backend collapses both "unknown agent" and "wrong token" into `404` on
+   purpose (existence-oracle-safe).
+3. **The Secret could not be read at all** — a genuine Kubernetes API error
+   (RBAC forbidden, API server unreachable) is logged and the agent registers
+   fresh. This is the path where a *perfectly valid* stored identity still
+   produces a `/register` call and a duplicate cluster record. It is a
+   deliberate trade: refusing to start over a transient Secret-read glitch
+   would reintroduce the unnecessary-crash failure mode this whole mechanism
+   exists to close.
 
 Why it exists: without it, *every* pod restart — rollout, node drain, OOM
 kill, eviction — registered from scratch. The registration token has a
@@ -163,10 +179,22 @@ after that window meant a permanently rejected re-registration, a fatal
 exit, and a **CrashLoopBackOff the agent could never recover from on its
 own**. Every "successful" restart also minted a duplicate cluster record.
 
-Implemented in `sencai-agent`'s `internal/k8s/identity.go`. Re-registration
-after a 404 is bounded (attempt cap plus a cooldown) so a persistently
-invalid token cannot flood the backend with one `/register` per heartbeat
-tick.
+Implemented in `sencai-agent`'s `internal/k8s/identity.go` (the Secret) and
+`internal/k8s/agent.go` (the loop). Re-registration after a rejected
+heartbeat is bounded: at most 5 consecutive attempts, with the counter reset
+by any accepted heartbeat, and at least `ReRegistrationCooldown` (5 minutes,
+deliberately decoupled from the heartbeat interval) between two attempts — so
+a persistently invalid token cannot flood the backend with one `/register`
+per heartbeat tick.
+
+What happens once that bound is exhausted is the part worth knowing: `Run`
+returns an error and the process exits non-zero. A re-registration rejected
+permanently (a 4xx) does the same immediately, without waiting for the cap.
+That is a CrashLoopBackOff again — but a bounded, deliberate one, chosen so
+that "the backend keeps rejecting a token it just issued" surfaces to an
+operator instead of hiding in a quiet infinite retry. It is not the same
+failure as the unrecoverable pre-persistence loop described above, which no
+operator action short of redeploying could clear.
 
 A partially-written Secret (only one of the two keys present) is treated as
 "no identity" rather than an error, and the agent registers fresh.
@@ -238,7 +266,24 @@ artifacts wire probes to them:
 | `/readyz` | readiness | Is the agent registered **and** are its heartbeats being accepted? | no identity, or `max(3 × heartbeat interval, 90s)` with no accepted heartbeat |
 
 Neither returns a static 200 — they answer from the agent's recorded state,
-and the JSON body carries the reason (visible in `kubectl describe pod`).
+and the JSON body carries the reason.
+
+> ⚠️ **`kubectl describe pod` does not show that body.** The kubelet's HTTP
+> prober deliberately keeps the response body out of the user-facing failure
+> message and emits only `HTTP probe failed with statuscode: <code>`; the
+> body reaches nothing but the node's kubelet log at high verbosity. (See
+> the comment referencing kubernetes/kubernetes#99425 in upstream
+> `pkg/probe/http/http.go`. This is upstream Kubernetes behaviour — not
+> verifiable from this repo.) A *passing* probe emits no event at all. To
+> read the reason, query the endpoint yourself:
+> `kubectl port-forward -n sencai-system pod/<pod> 8081:8081` and then
+> `curl -s localhost:8081/readyz`. `kubectl exec` is not an option — the
+> image is `FROM scratch` and has no shell.
+>
+> This paragraph claimed the opposite until 2026-08-09. The body is still
+> worth carrying (it is what `curl` returns, and it is why neither endpoint
+> is a static 200) — it is only the route to reading it that was wrong.
+
 Liveness is deliberately **independent of backend reachability**: restarting
 a pod cannot fix a platform outage, and a liveness probe wired to a remote
 dependency turns one incident into a fleet-wide CrashLoopBackOff. Readiness
@@ -327,9 +372,12 @@ edit the NetworkPolicy's "Sencai platform API" egress rule whenever you change
 ### Heartbeat never reaches `connected` status in the dashboard
 
 Check `kubectl get pods -n sencai-system` first — a pod that is `Running` but
-not `READY 1/1` is telling you the agent itself knows it is not working, and
-`kubectl describe pod` will quote the readiness body's reason (not registered
-yet, or no heartbeat accepted for N seconds).
+not `READY 1/1` is telling you the agent itself knows it is not working.
+`kubectl describe pod` will **not** quote the reason, only the probe's status
+code (see [Health probes](#health-probes)); read the reason from the endpoint
+itself — `kubectl port-forward -n sencai-system pod/<pod> 8081:8081` and
+`curl -s localhost:8081/readyz` (not registered yet, or no heartbeat accepted
+for N seconds).
 
 Then check that `sencai.apiUrl` and `sencai.registrationToken` are set
 correctly (`sencai.organisationId` is optional and, if set to the wrong

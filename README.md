@@ -14,12 +14,9 @@ The Sencai K8s Agent runs as a single-replica `Deployment` in your Kubernetes cl
 
 ### Helm (recommended)
 
-```bash
-# 1. Add the Sencai Helm repository
-helm repo add sencai https://charts.sencai.space
-helm repo update
+Install from a **clone of this repo** — the chart is not published anywhere:
 
-# 2. Install the agent (replace values with your actual settings)
+```bash
 helm install sencai-agent ./helm/sencai-agent \
   --namespace sencai-system \
   --create-namespace \
@@ -27,6 +24,16 @@ helm install sencai-agent ./helm/sencai-agent \
   --set sencai.registrationToken=<TOKEN_FROM_DASHBOARD> \
   --set sencai.clusterName=my-production-cluster
 ```
+
+> **Removed 2026-08-09: a `helm repo add sencai https://charts.sencai.space`
+> step.** It was misleading in two ways. It was a no-op for the very command
+> that followed it — that command installs from the local path
+> `./helm/sencai-agent`, not from a repo alias — and **nothing in this
+> repository ever packages or publishes a chart**: `ci.yml` runs `helm lint`
+> and nothing else, and there is no release workflow. Whether
+> `charts.sencai.space` resolves at all was **not verified** (no network
+> access during this doc pass); treat it as non-existent until someone
+> confirms otherwise.
 
 Obtain `registrationToken` from the Sencai dashboard:
 **Fleet → Kubernetes → Connect Cluster**.
@@ -75,13 +82,15 @@ kubectl apply -f manifest/sencai-agent-deployment.yaml
 POST https://app.sencai.space/api/v1/k8s-agents/<id>/heartbeat
     │  X-K8s-Agent-Token: <connection_token>
     ▼
-Sencai Platform (sencai-backend Go k8s-agent CT — Strapi is deprecated/stopped)
+Sencai Platform (sencai-backend, Go — k8s-agent content-type)
     │  stores: last_seen_at, node_count, pod_count, namespace_count, status
     ▼
 Fleet → Kubernetes dashboard
 ```
 
-This repo only produces the left-hand side of the diagram (the Deployment). The heartbeat client itself, its retry/backoff logic, and the metrics it collects are implemented in `sencai-agent` (Go). `agent-gateway` handles the separate host-fleet C2 channel (monitoring, patch, inventory, runbooks for on-host agents) — Kubernetes clusters go through the `k8s-agent` content-type heartbeat path shown above (sencai-backend/Go — Strapi is deprecated/stopped), not through `agent-gateway`.
+This repo only produces the left-hand side of the diagram (the Deployment). The heartbeat client itself, its retry/backoff logic, and the metrics it collects are implemented in `sencai-agent` (Go, `internal/k8s/`). `agent-gateway` handles the separate host-fleet C2 channel (monitoring, patch, inventory, runbooks for on-host agents) — Kubernetes clusters go through the `k8s-agent` content-type heartbeat path shown above, not through `agent-gateway`.
+
+Registration is `POST /api/v1/k8s-agents/register` (token in the body, no auth header); heartbeats carry `X-K8s-Agent-Token`, never `Authorization` and never the registration token. Strapi, which earlier revisions of this doc named as the backend here, was deleted on 2026-07-30 — `sencai-backend` is the only backend.
 
 ## Compatibility matrix
 
@@ -92,23 +101,75 @@ This repo only produces the left-hand side of the diagram (the Deployment). The 
 | CNI / NetworkPolicy enforcement | Requires a CNI that enforces `NetworkPolicy` egress rules (e.g. Calico, Cilium) — see Troubleshooting below if using a CNI without egress enforcement (e.g. stock kubenet/flannel) |
 | Container runtime | Any (no runtime-specific assumptions in the chart) |
 
-## ClusterRole Permissions
+## RBAC
 
-The agent requires read-only access to:
+Two objects, deliberately different in scope.
+
+### ClusterRole — read-only cluster state
 
 | Resource | API Group | Verbs |
 |----------|-----------|-------|
 | nodes | core (`""`) | get, list, watch |
 | pods | core (`""`) | list, watch |
 | namespaces | core (`""`) | get, list, watch |
-| services | core (`""`) | list, watch |
-| deployments | apps | list, watch |
-| daemonsets | apps | get, list, watch |
 
-No write permissions are required or granted. `pods`, `services`, and
-`deployments` intentionally omit `get` — the agent only reports counts and
-never needs to fetch a single named object's full spec (env vars, volumes,
-secret references). (SEC-259)
+No write permissions on any of these. `pods` intentionally omits `get` — the
+agent only reports counts and never needs to fetch a single named object's
+full spec (env vars, volumes, secret references). (SEC-259)
+
+The Kubernetes version comes from `Discovery().ServerVersion()` (the
+`/version` endpoint), which needs no RBAC rule at all — it is bound to
+`system:discovery` for every authenticated caller by default.
+
+> **Removed 2026-08-08: `services` (list/watch), `deployments` (list/watch),
+> `daemonsets` (get/list/watch).** This table listed all three until
+> 2026-08-09 and was wrong — the grants had already been deleted from both
+> the chart and the flat manifest a day earlier. A grep of `sencai-agent`'s
+> `internal/k8s/collector.go` confirms it calls only `Nodes().List()`,
+> `Pods(NamespaceAll).List()` and `Namespaces().List()`; nothing in that
+> agent's source has ever read a Service, Deployment or DaemonSet object.
+> They were unused standing privilege from day one, not a capability that
+> was withdrawn.
+
+### Role (namespace-scoped) — the agent's own identity Secret
+
+| Resource | Verbs       | Scope                                                 |
+|----------|-------------|-------------------------------------------------------|
+| secrets  | get, update | `resourceNames`-restricted to the ONE identity Secret |
+| secrets  | create      | cannot be name-scoped — see below                     |
+
+Created alongside the ClusterRole by `rbac.create`. This is a `Role`, never a
+`ClusterRole`: the agent's identity only ever belongs in its own namespace.
+
+`create` is a separate rule with no `resourceNames` because Kubernetes RBAC
+cannot restrict `create` by object name — the object does not exist yet for
+the API server to match against. The agent's own code still only ever names
+one Secret, the one in `SENCAI_IDENTITY_SECRET_NAME`. `patch` is deliberately
+absent: `SaveIdentity` does a get-then-update, never a patch.
+
+## Identity persistence
+
+After its first successful registration the agent writes its own
+`agentId` + `connectionToken` into a second Secret (`sencai-agent-identity`
+in the flat manifest, `<release>-sencai-agent-identity` under Helm) and
+prefers that identity on every subsequent start. It only calls `/register`
+when no stored identity exists or the stored one is provably invalid (a
+heartbeat returning 404). **You never create or edit this Secret by hand.**
+
+Why it exists: without it, *every* pod restart — rollout, node drain, OOM
+kill, eviction — registered from scratch. The registration token has a
+default TTL of 24 hours (hard-capped at 7 days server-side), so a restart
+after that window meant a permanently rejected re-registration, a fatal
+exit, and a **CrashLoopBackOff the agent could never recover from on its
+own**. Every "successful" restart also minted a duplicate cluster record.
+
+Implemented in `sencai-agent`'s `internal/k8s/identity.go`. Re-registration
+after a 404 is bounded (attempt cap plus a cooldown) so a persistently
+invalid token cannot flood the backend with one `/register` per heartbeat
+tick.
+
+A partially-written Secret (only one of the two keys present) is treated as
+"no identity" rather than an error, and the agent registers fresh.
 
 ## Configuration
 
@@ -116,12 +177,15 @@ secret references). (SEC-259)
 |-----------|-------------|---------|
 | `image.repository` | Agent container image | `ghcr.io/sencai-space/sencai-k8s-agent` |
 | `image.tag` | Image tag | `dev-latest` |
+| `image.pullPolicy` | Must stay `Always` while `image.tag` is a moving tag — see below | `Always` |
+| `replicaCount` | Agent pods. Keep at 1 — more just duplicates the cluster registration | `1` |
 | `sencai.apiUrl` | Sencai platform API URL | `https://app.sencai.space` |
 | `sencai.registrationToken` | Registration token (required) | `""` |
 | `sencai.clusterName` | Cluster display name (required) | `""` |
+| `sencai.namespace` | Namespace for the agent and its identity Secret | `sencai-system` |
 | `sencai.organisationId` | Organisation document ID (**optional** — consistency check only, see Quick Start) | `""` |
 | `sencai.heartbeatIntervalSeconds` | Heartbeat frequency | `30` |
-| `rbac.create` | Create ClusterRole + ClusterRoleBinding | `true` |
+| `rbac.create` | Create ClusterRole + ClusterRoleBinding **and** the namespace-scoped Role + RoleBinding for the identity Secret | `true` |
 | `networkPolicy.create` | Create default-deny-egress NetworkPolicy (DNS + platform API + Kubernetes API server) | `true` |
 | `networkPolicy.apiPort` | Egress port for the Sencai platform API. Empty = derive from `sencai.apiUrl` | `""` |
 | `networkPolicy.dnsPort` | Egress port for DNS resolution | `53` |
@@ -136,6 +200,21 @@ secret references). (SEC-259)
 | `resources.limits.memory` | Memory limit per pod | `128Mi` |
 | `resources.limits.cpu` | CPU limit per pod | `100m` |
 
+### `imagePullPolicy` is `Always` on purpose
+
+The default `image.tag` is `dev-latest`, which is a **moving** tag. With
+`IfNotPresent` a node keeps the first image it ever pulled, forever: a new
+build is never deployed, and `kubectl rollout status` still reports success.
+Nothing surfaces the mismatch — the only symptom is that the running code is
+not the code you shipped.
+
+This is not hypothetical. It cost a debugging session on 2026-08-09 while
+verifying identity persistence: the pod was running an older build and it
+looked like a bug in the new code.
+
+If you pin an immutable tag (`:0.2.0`, or a digest), switching back to
+`IfNotPresent` is correct and saves a registry round-trip per pod start.
+
 ## Security
 
 - Runs as non-root user (UID 1000)
@@ -146,6 +225,7 @@ secret references). (SEC-259)
 - Seccomp profile: `RuntimeDefault` (pod and container level) (SEC-264)
 - Default-deny egress NetworkPolicy (SEC-265): DNS, the Sencai platform API port (derived from `sencai.apiUrl`), and the Kubernetes API server ports — nothing else. Present in the flat manifest too since 2026-08-09; before that it existed only in the chart.
 - Registration token stored in Kubernetes Secret (not ConfigMap)
+- Agent identity (`agentId` + `connectionToken`) in its own Secret, reachable only through a namespace-scoped `Role` restricted to that Secret's name — never a `ClusterRole`, never `patch` (see [RBAC](#rbac))
 
 ## Health probes
 
@@ -286,6 +366,6 @@ After uninstalling, the cluster record in the Sencai dashboard will transition t
 
 | | |
 |---|---|
-| **CI/CD** | GitHub Actions `ci.yml` on push to `dev`: single `helm-lint` job (`helm lint ./helm/sencai-agent` via `azure/setup-helm@v4`, Helm v3.14.0) plus a flat-manifest file enumeration check. No image build/push step — this repo has no image of its own to publish. |
+| **CI/CD** | GitHub Actions `ci.yml`, push to `dev` only (**no `pull_request` trigger** — a PR gets no CI at all). One `helm-lint` job: `helm lint ./helm/sencai-agent` via `azure/setup-helm@v4` (Helm v3.14.0), then a "Validate manifests" step that is `find ./manifest -name "*.yaml" -exec echo` — it prints filenames and **asserts nothing**; it cannot fail. Combined with `helm lint` not failing on render errors (see Troubleshooting), this job is far weaker than its name suggests. No image build/push step — this repo has no image of its own to publish. |
 | **Security** | Chart hardens the Deployment: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Repo-level Dependency Audit / Gitleaks workflows may currently be failing org-wide for unrelated billing/licensing reasons (see monorepo `CLAUDE.md` known issues) — out of scope for this doc pass. |
 | **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`ghcr.io/sencai-space/sencai-k8s-agent`) points to the image built (`cmd/k8sagent/`, `Dockerfile.k8sagent`) and published by the sibling `sencai-agent` repo. |

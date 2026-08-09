@@ -29,9 +29,17 @@ skutečná Go binárka a její zdrojový kód žijí v sourozeneckém repu
 
 **Nezaměňovat s `agent-gateway`** — to je C2 brána (Go, port 4400, WS+REST)
 pro **host-fleet** agenty (on-host `sencai-agent` binárka na VM/serveru).
-Kubernetes clustery jdou přes jinou cestu: Strapi content-type `k8s-agent`
-heartbeat endpoint (`POST /api/k8s-agents/<id>/heartbeat`), ne přes
-`agent-gateway`. Viz README.md sekce Architecture pro plný data-flow diagram.
+Kubernetes clustery jdou přes úplně jinou cestu: `sencai-backend`'s
+`k8s-agent` content-type, tedy `POST /api/v1/k8s-agents/register` +
+`POST /api/v1/k8s-agents/{id}/heartbeat` (hlavička `X-K8s-Agent-Token`),
+**ne** přes `agent-gateway`. Viz README.md sekce Architecture pro plný
+data-flow diagram.
+
+> Tenhle odstavec do 2026-08-09 mluvil o „Strapi content-type" a uváděl
+> cestu `POST /api/k8s-agents/<id>/heartbeat` — obojí bylo špatně. Strapi
+> i její databáze byly smazané 2026-07-30 (viz monorepo `CLAUDE.md`) a
+> skutečná cesta má prefix `/api/v1` (ověřeno v
+> `sencai-agent/internal/k8s/client.go`, ne z poznámek).
 
 ---
 
@@ -102,6 +110,24 @@ zúžená stejnou disciplínou jako SEC-259 výše:
 
 ---
 
+## `imagePullPolicy: Always` — u pohyblivého tagu není volitelná (nález z 2026-08-09)
+
+Výchozí `image.tag` je `dev-latest`, tedy **pohyblivý** tag. S `IfNotPresent`
+si uzel nechá první stažený image navždy: nový build se nikdy nenasadí a
+`kubectl rollout status` přitom hlásí **úspěch**. Nic tenhle rozpor
+nezviditelní — jediný příznak je, že běžící kód není ten, který jsi vydal.
+
+Není to teoretické. Stálo to ladicí session 2026-08-09 při ověřování
+perzistence identity: pod běžel starý build a vypadalo to jako chyba v novém
+kódu.
+
+Hodnota je proto `Always` v obou artefaktech (`values.yaml` klíč
+`image.pullPolicy`, flat manifest natvrdo). **Kdo si připne neměnný tag**
+(`:0.2.0`, nebo digest), může a má se vrátit k `IfNotPresent` — u neměnného
+tagu je to správně a ušetří registry round-trip při startu každého podu.
+
+---
+
 ## Architektura repozitáře
 
 ```text
@@ -143,8 +169,9 @@ nebuilduje, jen se aplikuje na cluster.
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) |
 | Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress: DNS (53, scoped na in-cluster resolvery + link-local) + platformní API (port odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265. Od 2026-08-09 i ve flat manifestu; každý port validovaný, prázdné seznamy render odmítne (chart 0.6.0). |
 | Probes | `livenessProbe` `/healthz` + `readinessProbe` `/readyz` na portu `health` (8081) — agent je servíruje z `sencai-agent`'s `internal/k8s/health.go` |
-| Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/`, ne odsud) |
-| CI | GitHub Actions, `.github/workflows/ci.yml`, job `helm-lint` (helm v3.14.0 přes `azure/setup-helm@v4`) |
+| Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/` + `Dockerfile.k8sagent`, ne odsud; `publish-dev` job v `sencai-agent/.github/workflows/ci.yml` staví oba images jedním během) |
+| `imagePullPolicy` | `Always` v chartu i flat manifestu — **povinné, dokud je tag pohyblivý**, viz sekce „`imagePullPolicy: Always`" níže |
+| CI | GitHub Actions, `.github/workflows/ci.yml`, jediný job `helm-lint` (helm v3.14.0 přes `azure/setup-helm@v4`). **Trigger je jen push do `dev`, žádný `pull_request`** — PR tedy neproběhne CI vůbec. Krok „Validate manifests" je `find ./manifest -name "*.yaml" -exec echo` — vypíše jména souborů a **nic netvrdí**, selhat nemůže. Spolu s tím, že `helm lint` neselhává ani na chybách renderu (viz Gotchas), je tenhle job výrazně slabší brána, než jeho jméno napovídá |
 
 ---
 
@@ -173,8 +200,12 @@ nebuilduje, jen se aplikuje na cluster.
   `sencai-agent` binárky/image.
 - **CHANGELOG.md** — Keep a Changelog formát, sekce `## [Unreleased]`, entries
   tagované interními ticket ID (SEC-259, SEC-264, SEC-265, F2.AGT.10) —
-  konzistentní se `SECURITY-AUDIT.md` / `PHASE-2-PLAN.md` číslováním
-  v monorepu.
+  konzistentní s číslováním v `ai-context-staging/security/SECURITY-BACKLOG.md`
+  a `ai-context-staging/phase-2/PHASE-2-PLAN.md`. (Tenhle řádek do 2026-08-09
+  odkazoval na repo-root `SECURITY-AUDIT.md`; ten soubor **neexistuje** —
+  byl sloučen do `SECURITY-BACKLOG.md` 2026-07-09 a smazán, a ten byl
+  2026-07-29 přesunut do `ai-context-staging/security/`. Ověřeno `find`em,
+  ne z poznámek.)
 - Komentáře v Helm templates a manifestu: anglicky (existující konvence
   v tomto repu — na rozdíl od monorepo-wide české preference, zde nerozbíjet
   konzistenci souboru).
@@ -234,8 +265,9 @@ clusteru, link-local je neroutovatelný mimo link.
   jméno (`resourceNames`) — nikdy `ClusterRole`, nikdy `patch`
 
 Při jakékoliv budoucí úpravě RBAC nebo security contextu zvaž, zda nález
-nekoliduje s `SECURITY-AUDIT.md` (root monorepo) — tento chart je jedním
-z míst, kde už bylo několik nálezů (SEC-259/264/265) opraveno.
+nekoliduje s `ai-context-staging/security/SECURITY-BACKLOG.md` (archivovaný,
+read-only) — tento chart je jedním z míst, kde už bylo několik nálezů
+(SEC-259/264/265) opraveno.
 
 ---
 
@@ -253,6 +285,7 @@ z míst, kde už bylo několik nálezů (SEC-259/264/265) opraveno.
 | CI helm-lint projde, ale nasazení selže na produkčním clusteru | `helm lint` neověřuje kompatibilitu s konkrétní verzí Kubernetes API ani chování konkrétní CNI. **Navíc vůbec neselhává na chybách renderu** — ověřeno 2026-08-09 na helm v3.19.4: `required` i `fail` v šabloně projdou jako `[INFO]` a `helm lint` skončí s `0 chart(s) failed`, zatímco `helm template`/`helm install` na tomtéž vstupu skončí chybou. CI job `helm-lint` je tedy mnohem slabší brána, než vypadá | Před commitem pustit `helm template` (ne jen `lint`) a **přečíst vyrenderovaný výstup**, pak `kubectl apply --dry-run=client` proti reálnému clusteru (schéma se stahuje ze serveru, bez clusteru validace neproběhne). Ověřit proti compatibility matrix v README (K8s 1.24+, NetworkPolicy-enforcing CNI) |
 | Agent po restartu zjevně zaregistroval nový cluster / vidíš duplicitu ve fleet přehledu i po nasazení této verze | `Role`/`RoleBinding` chybí nebo je aplikovaný v jiném namespace, než ve kterém pod skutečně běží — `SaveIdentity` selže na RBAC-forbidden, zaloguje to a spadne zpátky na "zaregistruj se znovu" | Zkontrolovat, že `sencai.namespace`/`SENCAI_NAMESPACE` sedí s namespace, ve kterém pod fakticky běží, a že `rbac.create: true` (default) — `kubectl get role,rolebinding -n <namespace>` musí ukázat `<release>-sencai-agent-identity` |
 | `sencai-agent-identity` Secret existuje, ale agent se přesto pořád registruje od nuly | Secret obsahuje jen jeden z klíčů `agentId`/`connectionToken` (částečný/poškozený zápis) — `LoadIdentity` to záměrně považuje za "žádná identita", ne za chybu | `kubectl get secret <name> -n <namespace> -o yaml` — pokud chybí jeden klíč, smazat Secret a nechat agenta zaregistrovat se znovu |
+| `rollout` proběhl „úspěšně", ale pod běží pořád starý kód | `imagePullPolicy: IfNotPresent` u pohyblivého tagu `dev-latest` — uzel si nechá první stažený image navždy a rollout to nijak neohlásí (viz sekce „`imagePullPolicy: Always`" výše) | Vrátit `image.pullPolicy: Always` (default v obou artefaktech). Ověřit, co uzel skutečně běží: `kubectl get pod -o jsonpath='{.status.containerStatuses[*].imageID}'` — `imageID` je digest, `image` jen tag a ten o skutečném obsahu nic neřekne |
 
 ---
 

@@ -106,11 +106,11 @@ zúžená stejnou disciplínou jako SEC-259 výše:
 
 ```text
 k8s-agent/
-├── helm/sencai-agent/           # Helm chart (apiVersion v2, verze 0.4.0)
+├── helm/sencai-agent/           # Helm chart (apiVersion v2, verze 0.6.0)
 │   ├── Chart.yaml
 │   ├── values.yaml              # veškerá konfigurace (image, replicaCount, sencai.*, rbac, networkPolicy, health, resources)
 │   └── templates/
-│       ├── _helpers.tpl         # sencai-agent.apiPort — odvození egress portu z sencai.apiUrl
+│       ├── _helpers.tpl         # sencai-agent.apiPort (odvození egress portu z sencai.apiUrl) + sencai-agent.port (validace portu, fail-closed)
 │       ├── deployment.yaml      # hlavní workload (Deployment, replicas: 1), securityContext hardening
 │       ├── secret.yaml          # registrationToken Secret (b64enc, required)
 │       ├── clusterrole.yaml     # read-only RBAC (SEC-259 narrowed verbs; nodes/pods/namespaces only)
@@ -137,11 +137,11 @@ nebuilduje, jen se aplikuje na cluster.
 
 | Vrstva | Technologie |
 |--------|------------|
-| Balení | Helm chart v2, chart verze `0.5.0`, appVersion `0.1.0` |
+| Balení | Helm chart v2, chart verze `0.6.0`, appVersion `0.1.0` |
 | Alternativa bez Helmu | Flat Kubernetes manifest (`kubectl apply -f`) |
 | Workload | Kubernetes `Deployment` (`apps/v1`), `replicas: 1` — do 2026-08-08 `DaemonSet`, viz sekce „Workload: Deployment, ne DaemonSet" výše |
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) |
-| Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress: DNS (53) + platformní API (port odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265. Od 2026-08-09 i ve flat manifestu. |
+| Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress: DNS (53, scoped na in-cluster resolvery + link-local) + platformní API (port odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265. Od 2026-08-09 i ve flat manifestu; každý port validovaný, prázdné seznamy render odmítne (chart 0.6.0). |
 | Probes | `livenessProbe` `/healthz` + `readinessProbe` `/readyz` na portu `health` (8081) — agent je servíruje z `sencai-agent`'s `internal/k8s/health.go` |
 | Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/`, ne odsud) |
 | CI | GitHub Actions, `.github/workflows/ci.yml`, job `helm-lint` (helm v3.14.0 přes `azure/setup-helm@v4`) |
@@ -189,11 +189,41 @@ nebuilduje, jen se aplikuje na cluster.
 - Všechny Linux capabilities dropped
 - `seccompProfile: RuntimeDefault` (pod i container level) — SEC-264
 - `hostPID`/`hostNetwork`/`hostIPC` vše `false`
-- Default-deny egress `NetworkPolicy` — DNS (53) + platformní API (port
-  odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265.
+- Default-deny egress `NetworkPolicy` — DNS (53, jen na in-cluster resolvery
+  + link-local NodeLocal DNSCache) + platformní API (port odvozený
+  z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265.
   `policyTypes` obsahuje **jen** `Egress`: ingress default-deny by zablokoval
   kubeletí probes (chodí z node IP) a označil pod NotReady způsobem, který
   vypadá jako chyba aplikace.
+
+### ⚠️ V NetworkPolicy je vynechané pole NEJŠIRŠÍ pravidlo, ne nejužší
+
+Nejdůležitější věc, kterou o tomhle souboru vědět. Chybějící `to` znamená
+**každý cíl**, chybějící `ports` **každý port**, a `NetworkPolicyPort` bez
+`port` **každý port na tom protokolu**. Prázdný seznam v `values.yaml` tedy
+nevyrenderuje menší policy ani neplatný manifest — vyrenderuje **větší**.
+
+Chart 0.5.0 na to doplatil: prázdný `networkPolicy.kubeApiServer.ports` dal
+pravidlo bez `to` i bez `ports`, tedy allow-all-egress — přesný opak SEC-265,
+v objektu, který má přesně tomuhle bránit. **Nic to nezachytí:** `helm lint`
+projde, API server manifest přijme a uloží jako `{}` (ověřeno
+`--dry-run=server` proti živému GKE), pod zůstane `Running`, metriky zelené.
+Jediný rozdíl je, že kompromitovaný kontejner má volný egress.
+
+Proto od chartu 0.6.0 **každý port prochází `sencai-agent.port` helperem**
+(celé číslo 1–65535, jinak render `fail`ne), prázdné `kubeApiServer.ports`
+render odmítne (vypnout pravidlo jde přes `kubeApiServer.enabled: false`), a
+`extraEgressRules` se kontrolují na pravidlo bez `to` i bez `ports`. Při
+jakékoliv úpravě té šablony: **nikdy nesmí vzniknout cesta, kudy prázdný
+vstup projde do renderu.** Pravidlo se komentuje celé, ne vyprazdňuje.
+
+Totéž platí pro DNS: `to` u něj **není** kosmetika. Bez něj je port 53
+otevřený na libovolný cíl, což je z cluster-privilegovaného podu funkční
+exfiltrační kanál (data v labelech dotazů na cizí autoritativní server, ve
+flow logu k nerozeznání od běžného překládání jmen). `namespaceSelector: {}`
++ `ipBlock: 169.254.0.0/16` pokrývá CoreDNS i NodeLocal DNSCache, a ani jeden
+z těch peerů nemůže být externí resolver — selector vybírá jen pody tohoto
+clusteru, link-local je neroutovatelný mimo link.
 - ClusterRole verby zúžené — `pods` nemá `get`, jen `list`/`watch` (agent
   reportuje jen počty, ne plné specy) — SEC-259; `services`/`deployments`/
   `daemonsets` odstraněny úplně 2026-08-08 (nepoužívaná — viz sekce
@@ -217,6 +247,8 @@ z míst, kde už bylo několik nálezů (SEC-259/264/265) opraveno.
 | Agent nedosáhne na platformní API na jiném portu než 443 | Chart port odvozuje z `sencai.apiUrl` (`_helpers.tpl`), takže tohle je problém jen ve **flat manifestu**, kde je port natvrdo — přesně případ Sencai's vlastního in-cluster nasazení (`http://sencai-backend.sencai.svc.cluster.local:8080`) | Ve flat manifestu srovnat egress pravidlo „Sencai platform API" se svým `SENCAI_API_URL` (krok 3b v hlavičce souboru) |
 | Heartbeat se nikdy nedostane do stavu `connected` v dashboardu | Chybí nebo je špatně nastavené `sencai.apiUrl` / `sencai.registrationToken`. `sencai.organisationId` je **volitelné** — a když je nastavené na cizí organizaci, je samo příčinou odmítnuté registrace (backend vrací 400) | Nejdřív `kubectl get pods -n sencai-system`: pod `Running`, ale ne `1/1 READY` znamená, že to agent o sobě ví — `kubectl describe pod` cituje důvod z readiness těla. Pak zkontrolovat obě povinné hodnoty a egress port |
 | Pod po nasazení nových manifestů CrashLoopBackOffuje na probes | Probes míří na `/healthz`/`/readyz`, které existují až v image z `sencai-agent`'s `cmd/k8sagent` od 2026-08-09 — starší image ten port neposlouchá | Nasadit aktuální image, nebo `health.enabled: false` (chart) / smazat oba probe bloky (flat manifest) |
+| `helm template`/`upgrade` selže na „networkPolicy.kubeApiServer.ports is empty" | **Záměrné od chartu 0.6.0.** Prázdný seznam portů dřív vyrenderoval pravidlo bez `to` i bez `ports` = allow-all-egress (viz sekce „V NetworkPolicy je vynechané pole NEJŠIRŠÍ pravidlo" výše) | Vyplnit porty, které control plane skutečně poslouchá, nebo `networkPolicy.kubeApiServer.enabled: false` pro záměrné vynechání pravidla. **Nikdy neobcházet vyprázdněním jiného seznamu** — stejný guard hlídá i `apiPort`, `dnsPort` a `extraEgressRules` |
+| DNS přestalo fungovat po upgradu na chart 0.6.0 | DNS pravidlo se zúžilo z „port 53 kamkoliv" na in-cluster pody + link-local (`169.254.0.0/16`). CoreDNS/kube-dns i standardní NodeLocal DNSCache fungují beze změny | Přidat `/32` do `networkPolicy.dnsCidrs`: kube-dns ClusterIP (NodeLocal DNSCache v ClusterIP režimu — cíl se nikdy nedatuje na pod), nebo upstream resolver mimo cluster. **Nikdy `0.0.0.0/0`** — to je přesně ta exfiltrační díra, kterou zúžení zavřelo |
 | Změna v Helm chartu se neprojeví ve flat manifestu (nebo naopak) | Oba soubory jsou hand-maintained, žádný generátor je nedrží v syncu | Ručně zrcadlit změnu v obou (viz sekce Konvence výše) |
 | CI helm-lint projde, ale nasazení selže na produkčním clusteru | `helm lint` neověřuje kompatibilitu s konkrétní verzí Kubernetes API ani chování konkrétní CNI. **Navíc vůbec neselhává na chybách renderu** — ověřeno 2026-08-09 na helm v3.19.4: `required` i `fail` v šabloně projdou jako `[INFO]` a `helm lint` skončí s `0 chart(s) failed`, zatímco `helm template`/`helm install` na tomtéž vstupu skončí chybou. CI job `helm-lint` je tedy mnohem slabší brána, než vypadá | Před commitem pustit `helm template` (ne jen `lint`) a **přečíst vyrenderovaný výstup**, pak `kubectl apply --dry-run=client` proti reálnému clusteru (schéma se stahuje ze serveru, bez clusteru validace neproběhne). Ověřit proti compatibility matrix v README (K8s 1.24+, NetworkPolicy-enforcing CNI) |
 | Agent po restartu zjevně zaregistroval nový cluster / vidíš duplicitu ve fleet přehledu i po nasazení této verze | `Role`/`RoleBinding` chybí nebo je aplikovaný v jiném namespace, než ve kterém pod skutečně běží — `SaveIdentity` selže na RBAC-forbidden, zaloguje to a spadne zpátky na "zaregistruj se znovu" | Zkontrolovat, že `sencai.namespace`/`SENCAI_NAMESPACE` sedí s namespace, ve kterém pod fakticky běží, a že `rbac.create: true` (default) — `kubectl get role,rolebinding -n <namespace>` musí ukázat `<release>-sencai-agent-identity` |

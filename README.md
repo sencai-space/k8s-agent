@@ -125,8 +125,10 @@ secret references). (SEC-259)
 | `networkPolicy.create` | Create default-deny-egress NetworkPolicy (DNS + platform API + Kubernetes API server) | `true` |
 | `networkPolicy.apiPort` | Egress port for the Sencai platform API. Empty = derive from `sencai.apiUrl` | `""` |
 | `networkPolicy.dnsPort` | Egress port for DNS resolution | `53` |
-| `networkPolicy.kubeApiServer.ports` | Ports the Kubernetes API server may be reached on | `[443, 6443]` |
-| `networkPolicy.kubeApiServer.cidrs` | Narrow the above to specific control-plane CIDRs. Empty = any destination | `[]` |
+| `networkPolicy.dnsCidrs` | DNS destinations beyond "any pod in this cluster". Default is the link-local range NodeLocal DNSCache answers from | `["169.254.0.0/16"]` |
+| `networkPolicy.kubeApiServer.enabled` | Emit the Kubernetes API server egress rule. Set `false` to omit it — this is the supported way to drop it, emptying `ports` is refused | `true` |
+| `networkPolicy.kubeApiServer.ports` | Ports the Kubernetes API server may be reached on. Must be non-empty while enabled | `[443, 6443]` |
+| `networkPolicy.kubeApiServer.cidrs` | Narrow the above to specific control-plane CIDRs. Empty = any destination on those ports | `[]` |
 | `networkPolicy.extraEgressRules` | Extra raw egress rules (e.g. an egress proxy) | `[]` |
 | `health.enabled` | Serve `/healthz`+`/readyz` and attach the probes | `true` |
 | `health.port` | Port for the agent's probe listener | `8081` |
@@ -194,6 +196,41 @@ empty under `helm template`/`--dry-run`, and a control-plane IP change later
 would silently turn a working install into an outage.
 
 If you don't need the hardened egress posture at all (e.g. isolated test cluster), set `networkPolicy.create: false` — but this is not recommended for production, per SEC-265.
+
+### `helm template`/`upgrade` fails with "networkPolicy.kubeApiServer.ports is empty"
+
+Working as intended, as of chart 0.6.0. An egress rule with no ports means
+*every* port in Kubernetes, not none — so an empty list here used to render a
+rule with neither `to` nor `ports`, which the API server reads as **allow all
+egress**. That silently disabled the entire policy: `helm lint` passed,
+`kubectl apply` succeeded, the pod stayed Running, and nothing anywhere
+reported that the agent's egress restrictions were gone.
+
+To drop the API-server rule deliberately, set
+`networkPolicy.kubeApiServer.enabled: false`. That leaves the agent unable to
+reach the API server unless another rule covers it — a visible failure, which
+is the point. The same guard rejects a non-numeric or out-of-range port
+anywhere in the policy, and an `extraEgressRules` entry that constrains
+neither destination nor port.
+
+### DNS stopped resolving after upgrading to chart 0.6.0
+
+Chart 0.5.0 allowed port 53 to *any* destination. That is an exfiltration
+channel out of a cluster-privileged pod (queries to an attacker-controlled
+authoritative server carry arbitrary data in the labels and look like ordinary
+name resolution in flow logs), so 0.6.0 scopes the rule to in-cluster
+resolvers plus the link-local range NodeLocal DNSCache answers from. Both
+CoreDNS/kube-dns and a standard NodeLocal DNSCache keep working untouched.
+
+Two setups need one entry added to `networkPolicy.dnsCidrs`:
+
+- **NodeLocal DNSCache in kube-dns-ClusterIP mode** — the destination stays
+  the kube-dns Service ClusterIP and is never DNAT'd to a pod, so no selector
+  matches it. Add that ClusterIP as a `/32`.
+- **An upstream resolver outside the cluster** — add its `/32`. Prefer
+  forwarding through CoreDNS instead, which needs no change here.
+
+Do not set `0.0.0.0/0`; that restores the exact hole the scoping removed.
 
 ### Agent can't reach the platform API on a non-443 port
 

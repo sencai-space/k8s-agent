@@ -72,6 +72,25 @@ networkPolicy:
   create: true
   # DNS port (kube-dns / CoreDNS / NodeLocal DNSCache)
   dnsPort: 53
+  # Extra DNS destinations, on top of "any pod in this cluster" (which is
+  # always allowed and covers CoreDNS/kube-dns, reached via the Service
+  # ClusterIP and DNAT'd to the backing pod).
+  #
+  # The default is the RFC 3927 link-local range, which is where NodeLocal
+  # DNSCache answers from — there is no pod or namespace to select for it,
+  # so an ipBlock is the only way to express it. Link-local is not routable
+  # off the node, so this cannot become a path to an outside resolver.
+  #
+  # Add an entry if your pods resolve through something else: a NodeLocal
+  # DNSCache in kube-dns-ClusterIP mode (add the kube-dns ClusterIP /32 —
+  # in that mode the destination stays the ClusterIP and is never DNAT'd),
+  # or an upstream resolver outside the cluster (add its /32; forwarding
+  # via CoreDNS instead needs nothing here). Do NOT put 0.0.0.0/0 here:
+  # DNS to arbitrary destinations from a cluster-privileged pod is a
+  # working exfiltration channel, and it is why this rule stopped being
+  # destination-less.
+  dnsCidrs:
+    - 169.254.0.0/16
   # Egress port for the Sencai platform API. Empty = derive it from
   # sencai.apiUrl (explicit :port, else 443 for https / 80 for http),
   # which is what makes a non-443 self-hosted backend work with no extra
@@ -85,8 +104,14 @@ networkPolicy:
   # planes (GKE/EKS/AKS) live outside the cluster with no pod to select,
   # and self-managed ones answer from the node IP.
   kubeApiServer:
+    # Set false to omit this rule entirely. That is the supported way to
+    # say "I don't need it" — emptying `ports` below is refused instead of
+    # honoured, because a rule with no ports (and no cidrs) is not a
+    # narrower rule in Kubernetes, it is allow-all-egress. See
+    # templates/networkpolicy.yaml's header.
+    enabled: true
     # 443 covers managed clusters and any apiserver behind an LB; 6443 is
-    # the kubeadm/k3s/Talos default.
+    # the kubeadm/k3s/Talos default. Must be non-empty while enabled.
     ports:
       - 443
       - 6443

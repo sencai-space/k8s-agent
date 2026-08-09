@@ -2,7 +2,8 @@
 {{- if .Values.networkPolicy.httpsPort -}}
 {{- fail "networkPolicy.httpsPort was removed in chart 0.5.0 — the platform API egress port is now derived from sencai.apiUrl (override with networkPolicy.apiPort). Failing loudly rather than silently ignoring your override." -}}
 {{- end -}}
-{{- $apiPort := include "sencai-agent.apiPort" . -}}
+{{- $apiPort := include "sencai-agent.port" (dict "value" (include "sencai-agent.apiPort" .) "where" "the platform API egress port (networkPolicy.apiPort, or the port derived from sencai.apiUrl)") -}}
+{{- $dnsPort := include "sencai-agent.port" (dict "value" (.Values.networkPolicy.dnsPort | default 53) "where" "networkPolicy.dnsPort") -}}
 # SEC-265: default-deny egress for the agent Deployment. The agent is
 # cluster-privileged (read-only ClusterRole across nodes/pods/namespaces),
 # so an unrestricted egress path is a lateral-movement / exfiltration risk
@@ -51,6 +52,29 @@
 # a way that looks like an application failure. Restricting ingress would
 # need a node-CIDR allow rule that is as unknowable at render time as the
 # apiserver endpoint.
+#
+# ---------------------------------------------------------------------
+# EVERY RULE BELOW IS VALIDATED BEFORE IT IS EMITTED, and the reason is
+# worth stating once so nobody "simplifies" it away.
+#
+# In NetworkPolicy, an omitted field is not a narrower rule — it is the
+# widest possible one. `to` absent means every destination; `ports` absent
+# means every port; a NetworkPolicyPort with no `port` means every port on
+# that protocol. So an empty list in values.yaml does not render a smaller
+# policy or an invalid one, it renders a BIGGER one, and the API server
+# accepts it without complaint. Chart 0.5.0 shipped exactly that bug: an
+# empty networkPolicy.kubeApiServer.ports produced a rule with neither `to`
+# nor `ports`, i.e. allow-all-egress — the precise inverse of SEC-265, in
+# the object whose only job is to prevent it.
+#
+# Nothing downstream catches this. `helm lint` passes (it does not fail on
+# render errors at all, let alone semantic ones), `kubectl apply` succeeds,
+# the pod stays Running, and every metric stays green — the only observable
+# difference is that a compromised container can now reach anything. So the
+# guards here are `fail` rather than a comment: an install that refuses is
+# recoverable, an install that silently disarms its own network policy is
+# not.
+# ---------------------------------------------------------------------
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -69,17 +93,47 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # DNS resolution, UDP+TCP. No `to` selector at all — an egress rule
-    # with only `ports` allows those ports to every destination, which is
-    # what makes this work with a NodeLocal DNSCache (a link-local
-    # 169.254.x.x address on the node, matched by no pod/namespace
-    # selector) as well as an ordinary in-cluster CoreDNS. Port 53 to
-    # anywhere is a far smaller grant than it looks.
-    - ports:
+    # DNS resolution, UDP+TCP — scoped to destinations INSIDE this cluster
+    # or on the pod's own node, never to the internet.
+    #
+    # Chart 0.5.0 dropped the `to` selector here, on the argument that "port
+    # 53 to anywhere is a far smaller grant than it looks". It is not. DNS
+    # to any destination is a working exfiltration channel out of a
+    # cluster-privileged container (queries to an attacker-controlled
+    # authoritative server encode arbitrary data in the labels, and it looks
+    # like ordinary name resolution in every flow log), and it also lets a
+    # compromised agent resolve names through a server nobody in this
+    # cluster controls. Both peers below are unreachable from outside the
+    # node/cluster, so this covers the same deployments without that.
+    - to:
+        # In-cluster CoreDNS / kube-dns. Pods query the Service ClusterIP,
+        # which is DNAT'd to a backing CoreDNS pod IP before most CNIs
+        # evaluate egress — so the thing that actually has to match is that
+        # pod, and namespaceSelector: {} matches it. A selector can only
+        # ever select pods in THIS cluster; it cannot name an outside
+        # resolver, which is the entire point of using one here.
+        - namespaceSelector: {}
+        # NodeLocal DNSCache answers from a link-local address on the node
+        # itself: no pod, no namespace, so no selector can reach it — an
+        # ipBlock is the only expressible form. 169.254.0.0/16 (RFC 3927)
+        # is by definition not routable off the link, so allowing it cannot
+        # become a path to an external resolver.
+        #
+        # Two setups need an extra entry in networkPolicy.dnsCidrs: a
+        # NodeLocal DNSCache running in kube-dns-ClusterIP mode (the
+        # destination stays the Service ClusterIP and is never DNAT'd —
+        # add that /32), and pods pointed at an upstream resolver outside
+        # the cluster (add its /32; prefer forwarding via CoreDNS instead,
+        # which needs nothing here).
+        {{- range .Values.networkPolicy.dnsCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
         - protocol: UDP
-          port: {{ .Values.networkPolicy.dnsPort | default 53 }}
+          port: {{ $dnsPort }}
         - protocol: TCP
-          port: {{ .Values.networkPolicy.dnsPort | default 53 }}
+          port: {{ $dnsPort }}
     # Sencai platform API (register + heartbeat). The port is derived from
     # sencai.apiUrl unless networkPolicy.apiPort overrides it, so the
     # policy follows the endpoint the agent is actually configured to call
@@ -89,6 +143,10 @@ spec:
           port: {{ $apiPort }}
     # Kubernetes API server. See the header above for why this is
     # port-scoped rather than selector- or lookup-scoped.
+    {{- if .Values.networkPolicy.kubeApiServer.enabled }}
+    {{- if not .Values.networkPolicy.kubeApiServer.ports }}
+    {{- fail "networkPolicy.kubeApiServer.ports is empty. An egress rule with no `ports` means EVERY port in Kubernetes, not none: with cidrs set that is every port to your control-plane CIDR, and with cidrs also empty the rule has no `to` either, which is ALLOW ALL EGRESS and switches off the whole policy. Either list the port(s) your control plane answers on (default [443, 6443]), or set networkPolicy.kubeApiServer.enabled: false to drop this rule on purpose. Dropping it leaves the agent unable to reach the API server unless another rule covers it — a visible failure, unlike the allow-all." }}
+    {{- end }}
     -
       {{- if .Values.networkPolicy.kubeApiServer.cidrs }}
       to:
@@ -100,9 +158,26 @@ spec:
       ports:
         {{- range .Values.networkPolicy.kubeApiServer.ports }}
         - protocol: TCP
-          port: {{ . }}
+          port: {{ include "sencai-agent.port" (dict "value" . "where" "each entry of networkPolicy.kubeApiServer.ports") }}
         {{- end }}
-    {{- with .Values.networkPolicy.extraEgressRules }}
-    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    # Operator-supplied extra rules. Emitted verbatim, but not unchecked:
+    # these go through the same "an omitted field is the widest rule" test
+    # as everything above, because a stray `- {}` in a values file is
+    # indistinguishable from a real rule in review and means allow-all.
+    {{- range $i, $rule := .Values.networkPolicy.extraEgressRules }}
+    {{- $hasTo := gt (len ($rule.to | default list)) 0 }}
+    {{- $hasPorts := gt (len ($rule.ports | default list)) 0 }}
+    {{- if and (not $hasTo) (not $hasPorts) }}
+    {{- fail (printf "networkPolicy.extraEgressRules[%d] constrains neither `to` nor `ports`. Kubernetes reads that as ALLOW ALL EGRESS, which disables this NetworkPolicy entirely. Give the rule a destination, a port, or both." $i) }}
+    {{- end }}
+    {{- if not $hasTo }}
+    {{- range $j, $p := $rule.ports }}
+    {{- if not $p.port }}
+    {{- fail (printf "networkPolicy.extraEgressRules[%d].ports[%d] has no `port`, and the rule has no `to` either — Kubernetes reads the missing port as EVERY port on that protocol, to every destination. Set a port, or scope the rule with `to`." $i $j) }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- (list $rule) | toYaml | nindent 4 }}
     {{- end }}
 {{- end }}

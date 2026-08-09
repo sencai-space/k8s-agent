@@ -206,9 +206,8 @@ data:
 #
 # The three destinations below are what the agent actually needs:
 #
-#   1. DNS (53, UDP+TCP), to any destination — no `to` selector, so this
-#      also covers a NodeLocal DNSCache on a link-local node address, which
-#      no pod/namespace selector can match.
+#   1. DNS (53, UDP+TCP), scoped to in-cluster resolvers and the pod's own
+#      node — see the rule's own comment for why it is NOT destination-less.
 #   2. The Sencai platform API. 443 matches the ConfigMap default above;
 #      CHANGE IT IF YOU CHANGED THE URL'S PORT (header step 3b).
 #   3. The Kubernetes API server, without which the agent has nothing to
@@ -221,6 +220,14 @@ data:
 # policyTypes lists Egress only: an ingress default-deny would block the
 # kubelet's probes (they come from the node IP) and mark the pod NotReady
 # for a reason that looks like an application fault.
+#
+# IF YOU EDIT THE RULES BELOW, read this first. In NetworkPolicy an omitted
+# field is not a narrower rule, it is the widest one: `to` absent means
+# every destination, `ports` absent means every port, and a port entry with
+# no `port` means every port on that protocol. So deleting a line here can
+# silently turn a rule into allow-all — the API server accepts it (it
+# stores `- ports:` as `{}`), the pod stays Running and every metric stays
+# green. Comment a rule out entirely rather than emptying it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -235,8 +242,32 @@ spec:
   policyTypes:
     - Egress
   egress:
-    # 1. DNS
-    - ports:
+    # 1. DNS — deliberately scoped, not destination-less.
+    #
+    # DNS to any destination would be a working exfiltration channel out of
+    # a cluster-privileged container: queries to an attacker's authoritative
+    # server carry arbitrary data in the labels and look like ordinary name
+    # resolution in every flow log. Both peers below are unreachable from
+    # outside this cluster/node, and together they cover the same setups.
+    #
+    #   namespaceSelector: {} — in-cluster CoreDNS/kube-dns. Pods query the
+    #     Service ClusterIP, which is DNAT'd to the backing CoreDNS pod
+    #     before most CNIs evaluate egress, so the pod is what must match.
+    #     A selector can only ever select pods in THIS cluster.
+    #   169.254.0.0/16 — NodeLocal DNSCache answers from a link-local
+    #     address on the node itself: no pod, no namespace, so no selector
+    #     can reach it. RFC 3927 link-local is not routable off the link,
+    #     so this cannot become a path to an outside resolver.
+    #
+    # Add an ipBlock only if your pods resolve elsewhere: NodeLocal
+    # DNSCache in kube-dns-ClusterIP mode (the destination stays the
+    # ClusterIP and is never DNAT'd — add that /32), or an upstream
+    # resolver outside the cluster (add its /32). Never 0.0.0.0/0.
+    - to:
+        - namespaceSelector: {}
+        - ipBlock:
+            cidr: 169.254.0.0/16
+      ports:
         - protocol: UDP
           port: 53
         - protocol: TCP

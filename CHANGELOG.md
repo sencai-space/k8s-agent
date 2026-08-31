@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Fixed
 
+- **Komentář v Helm šabloně tvrdil, že flat manifest nikdy neměl NetworkPolicy.** `helm/sencai-agent/templates/networkpolicy.yaml` vysvětloval, že in-cluster nasazení funguje *„only reason … the flat manifest has never shipped a NetworkPolicy"*. To přestalo platit 2026-08-09, kdy `manifest/sencai-agent-deployment.yaml` NetworkPolicy dostal (zaznamenáno i v `k8s-agent/CLAUDE.md`). Kdo se tím komentářem řídil, hledal příčinu tam, kde nebyla — a v horším případě mohl dojít k závěru, že flat manifest síťovou politiku nepotřebuje. Ověřeno `helm lint` (0 chart(s) failed).
+
+
+### Fixed
+
 - **[2026-08-09] 🔴 Chart 0.5.0 uměl vyrenderovat NetworkPolicy, která povoluje VŠECHNO — přesný opak SEC-265 (chart 0.6.0).** Prázdný `networkPolicy.kubeApiServer.ports` vyrenderoval třetí egress pravidlo bez `ports` a — když byly prázdné i `cidrs` — bez `to`. V NetworkPolicy **není vynechané pole užší pravidlo, ale nejširší možné**: chybějící `to` znamená každý cíl, chybějící `ports` každý port. Výsledek je `- {}`, tedy allow-all-egress, v objektu, jehož jediná funkce je tomu bránit.
 
   **Nic to dál po cestě nezachytí** — ověřeno, ne odhadnuto: `helm lint` projde (na chyby renderu neselhává vůbec, viz gotcha níže), API server manifest **přijme** a uloží ho jako `{}` (ověřeno `kubectl apply --dry-run=server` proti živému GKE), pod zůstane `Running` a všechny metriky zelené. Jediný pozorovatelný rozdíl je, že kompromitovaný kontejner s cluster-wide read-only ClusterRole má najednou volný odchozí provoz kamkoliv.

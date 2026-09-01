@@ -1,0 +1,11 @@
+# Values used ONLY by CI (.github/workflows/ci.yml) to satisfy the two
+# fields that are genuinely `required` with no safe default —
+# sencai.registrationToken and sencai.clusterName (see values.yaml). Every
+# other value comes from the chart's real values.yaml, so `helm template`
+# with this file exercises the actual shipped defaults, including the
+# SEC-265 NetworkPolicy guards.
+#
+# These are placeholders, not credentials — do not use for a real install.
+sencai:
+  registrationToken: ci-lint-placeholder-token
+  clusterName: ci-lint-placeholder-cluster

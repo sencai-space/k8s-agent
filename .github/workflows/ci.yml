@@ -15,8 +15,29 @@ jobs:
         with:
           version: v3.14.0
 
-      - name: Helm lint
-        run: helm lint ./helm/sencai-agent
+      - name: Helm lint (style only)
+        # NOTE: this step does NOT gate on template render errors. `helm lint`
+        # downgrades a `required`/`fail` hit in a template to a `[INFO]` log
+        # line and exits 0 regardless — verified empirically 2026-09-01 with
+        # this exact chart and this exact helm version (v3.14.0), see
+        # k8s-agent/CLAUDE.md Gotchas. It still catches real chart-metadata
+        # issues (missing icon, malformed Chart.yaml, ...), which is why it
+        # stays, but the "Helm template" step below is the actual gate.
+        run: helm lint ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml
+
+      - name: Helm template (render gate)
+        # This is the step that actually enforces the SEC-265 NetworkPolicy
+        # guards (templates/networkpolicy.yaml, templates/_helpers.tpl) and
+        # any other `required`/`fail` in the chart: `helm template` executes
+        # the real render and exits non-zero when one of those trips, unlike
+        # `helm lint` above.
+        #
+        # ci/lint-values.yaml supplies placeholders ONLY for the two fields
+        # that are `required` with no safe default (sencai.registrationToken,
+        # sencai.clusterName) — every other value is the chart's real
+        # values.yaml default, so this exercises the shipped defaults,
+        # including the guards that must keep failing on a broken input.
+        run: helm template ci ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml > /dev/null
 
       - name: Validate manifests
         run: |

@@ -24,6 +24,26 @@
 #      http://sencai-backend.sencai.svc.cluster.local:8080 and therefore
 #      needs 8080 there, not 443.
 #
+#   3c. Create an image pull secret, and add it to the Deployment below.
+#      The image lives in a PRIVATE registry (measured 2026-09-11: an
+#      anonymous ghcr.io token request for sencai-space/sencai-k8s-agent
+#      returns 401), so without this `kubectl apply` succeeds and the pod
+#      then sits in ImagePullBackOff — a failure that looks like a broken
+#      manifest and is not one.
+#
+#      kubectl create secret docker-registry sencai-agent-pull \
+#        --docker-server=ghcr.io \
+#        --docker-username=<USERNAME> --docker-password=<TOKEN> \
+#        -n sencai-system
+#
+#      Then add to the Deployment's pod spec, as a sibling of
+#      `serviceAccountName` (the Helm chart does this from
+#      `.Values.imagePullSecrets`; a flat YAML file cannot, same reason as
+#      step 3b above):
+#
+#        imagePullSecrets:
+#          - name: sencai-agent-pull
+#
 #   4. Apply:
 #      kubectl apply -f sencai-agent-deployment.yaml
 #

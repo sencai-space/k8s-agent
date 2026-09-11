@@ -10,6 +10,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Fixed
 
+- **[2026-09-11] The flat manifest could not pull its own image, and never said so.** The image
+  lives in a private registry — measured, not assumed: an anonymous `ghcr.io` token request for
+  `sencai-space/sencai-k8s-agent` returns `401`. The manifest sets no `imagePullSecrets` and its
+  install steps never mentioned one, so `kubectl apply` **succeeded** and the pod then sat in
+  `ImagePullBackOff` — a failure that reads like a broken manifest and is not one. Found by
+  installing this file for real rather than reading it.
+
+  New step **3c** documents creating the pull secret and adding it to the pod spec. Same shape
+  and same reason as the existing step 3b (the NetworkPolicy port): the Helm chart derives it
+  from `.Values.imagePullSecrets`, and a flat YAML file cannot, so it is one of the two things
+  this file has to ask the installer to keep in sync by hand.
+
+  ⚠️ **What this does NOT decide:** whether the image should be private at all. Today no
+  customer can install this agent without registry credentials, which is a distribution
+  decision for the owner — the sibling host-fleet agent solves the same problem with signed
+  binaries on a public GCS mirror, and the Kubernetes agent has no equivalent.
+
+  ⚠️ **Correcting an overstatement made the same day:** an earlier note claimed the manifest's
+  NetworkPolicy "allows egress only on 443 while the manifest itself describes an in-cluster
+  install on 8080, and the two contradict each other". They do not. Step 3b already spells out
+  that the port must be edited to match `SENCAI_API_URL`, and names the in-cluster `:8080` case
+  explicitly. The manifest was right and the note was wrong.
+
+
 - **`helm lint` v CI nezachytilo, když `required`/`fail` v šabloně vůbec spustí — job byl proto slabší brána, než jeho jméno napovídalo.** Ověřeno empiricky (helm v3.14.0, stejná verze jako `.github/workflows/ci.yml`): `required`/`fail` v šabloně proběhne jako `[INFO]` log a `helm lint` skončí `0 chart(s) failed` — to platí i s `--strict`. Je to přesně ta třída chyby, kterou by CI mělo chytit dřív, než se dostane do produkce: SEC-265 regrese (allow-all egress z prázdného `networkPolicy.kubeApiServer.ports`, viz níže) by tímhle jobem prošla beze změny. `helm-lint` job teď navíc obsahuje krok „Helm template (render gate)" — `helm template ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml`, který render skutečně provede a na `required`/`fail` selže. Nový `helm/sencai-agent/ci/lint-values.yaml` dodává placeholdery jen pro `sencai.registrationToken`/`sencai.clusterName` (jediná dvě pole `required` bez bezpečného defaultu) — zbytek jsou reálné defaulty z `values.yaml`, takže gate testuje to, co se skutečně nasazuje. Ověřeno oběma směry: čistý projde na nezměněném chartu, a při simulaci přesně té SEC-265 regrese (`networkPolicy.kubeApiServer.ports: []`) skončí exit 1 se stejnou hláškou, jakou by dostal `helm install`. `helm lint` krok zůstal (chytá metadata chyby v `Chart.yaml`), ale accountability za render chyby má teď „Helm template".
 
 - **Komentář v Helm šabloně tvrdil, že flat manifest nikdy neměl NetworkPolicy.** `helm/sencai-agent/templates/networkpolicy.yaml` vysvětloval, že in-cluster nasazení funguje *„only reason … the flat manifest has never shipped a NetworkPolicy"*. To přestalo platit 2026-08-09, kdy `manifest/sencai-agent-deployment.yaml` NetworkPolicy dostal (zaznamenáno i v `k8s-agent/CLAUDE.md`). Kdo se tím komentářem řídil, hledal příčinu tam, kde nebyla — a v horším případě mohl dojít k závěru, že flat manifest síťovou politiku nepotřebuje. Ověřeno `helm lint` (0 chart(s) failed).

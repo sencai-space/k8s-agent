@@ -237,9 +237,28 @@ strategy:
     maxSurge: 1
 
 # Extra environment variables to inject into the agent container
+#
+# ⚠️ Setting HTTP_PROXY without NO_PROXY REFUSES the secret-material fetch.
+# Go's transport sends plain http:// through HTTP_PROXY, which would hand the
+# proxy the request, the connection token and the sealed response in plaintext —
+# so the agent fails closed rather than letting that happen silently. A loud
+# refusal naming NO_PROXY is the intended outcome; a silently intercepted secret
+# is not. The heartbeat is the operator's call, but it carries the command, so
+# route it the same way.
+#
+# Set both, or set neither. The in-cluster suffixes below cover the backend
+# Service the agent talks to; use https:// instead if the traffic must pass
+# through the proxy.
+#
+# Excluding a *.svc name from the proxy is not by itself proof the request stays
+# in the cluster: a type ExternalName Service, or a selector-less Service with
+# hand-written endpoints, forwards such a name out of the cluster. The agent
+# cannot see a Service's definition, so that half stays yours to verify.
 extraEnv: []
 # - name: HTTP_PROXY
 #   value: "http://proxy.example.com:3128"
+# - name: NO_PROXY
+#   value: ".svc,.svc.cluster.local,.cluster.local"
 
 # Extra volume mounts
 extraVolumeMounts: []

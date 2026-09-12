@@ -10,6 +10,33 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ### Fixed
 
+- **[2026-09-12] `HTTP_PROXY` was the chart's only `extraEnv` example, and following it now
+  breaks secret injection.** `values.yaml` showed `HTTP_PROXY` with no `NO_PROXY` beside it.
+  An operator copying that example routes the agent's secret-material fetch through the proxy,
+  and the Go side refuses it — the proxy would receive the request, the connection token and
+  the sealed response in plaintext (`sencai-agent/internal/k8s/material.go`,
+  `errMaterialViaProxy`). The refusal is the correct outcome; being sent into it by our own
+  documented example is not.
+
+  Added a `NO_PROXY` example (`.svc,.svc.cluster.local,.cluster.local` — copied verbatim from
+  the Go refusal message rather than composed here, so the two cannot drift) with a comment
+  saying why the fetch fails closed and that `https://` is the other way out. Mirrored as a
+  Troubleshooting entry in `README.md`, keyed on the error text an operator will actually see.
+  Both list the three suffixes because they cover different hosts: Go's `NO_PROXY` matches by
+  domain suffix, so `.svc` covers the short in-cluster name and `.svc.cluster.local` the FQDN.
+
+  ⚠️ **What the example does NOT buy you, stated in both places:** excluding a `*.svc` name
+  from the proxy is not proof the request stays in the cluster. A `type: ExternalName` Service,
+  or a selector-less Service with hand-written endpoints, forwards such a name out of the
+  cluster, and the agent cannot read a Service's definition to tell.
+
+  `manifest/sencai-agent-deployment.yaml` needed no mirror — measured, not assumed: it carries
+  no proxy example at all (`grep -n "PROXY\|proxy"` → no match), so there was nothing to
+  correct there. Verified with the exact command CI runs,
+  `helm template ci ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml` (exit 0),
+  plus a `--set-json extraEnv=[…]` render proving the documented pair produces valid env
+  entries rather than just reading well as a comment.
+
 - **[2026-09-11] The flat manifest could not pull its own image, and never said so.** The image
   lives in a private registry — measured, not assumed: an anonymous `ghcr.io` token request for
   `sencai-space/sencai-k8s-agent` returns `401`. The manifest sets no `imagePullSecrets` and its

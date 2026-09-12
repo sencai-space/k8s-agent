@@ -369,6 +369,34 @@ In the **flat manifest** this is the one thing you must keep in sync by hand:
 edit the NetworkPolicy's "Sencai platform API" egress rule whenever you change
 `SENCAI_API_URL`'s port.
 
+### Secret injection fails with "refusing to fetch secret material" after setting `HTTP_PROXY`
+
+You set `HTTP_PROXY` through `extraEnv` and left `NO_PROXY` unset. Go's HTTP
+transport routes plain `http://` through that proxy, so the proxy would receive
+the material request, the connection token and the sealed response in
+plaintext. The agent refuses instead of letting that happen quietly — the error
+names the way out.
+
+Add the in-cluster suffixes alongside the proxy:
+
+```yaml
+extraEnv:
+  - name: HTTP_PROXY
+    value: "http://proxy.example.com:3128"
+  - name: NO_PROXY
+    value: ".svc,.svc.cluster.local,.cluster.local"
+```
+
+Or point `sencai.apiUrl` at an `https://` URL, which the refusal does not apply
+to. Note that the heartbeat itself is not refused — it is the operator's call —
+but it carries the command, so route it the same way.
+
+One thing this does **not** prove: excluding a `*.svc` name from the proxy does
+not guarantee the request stays inside the cluster. A `type: ExternalName`
+Service, or a selector-less Service with hand-written endpoints, forwards such a
+name out of the cluster. The agent cannot read a Service's definition, so that
+half is yours to verify.
+
 ### Heartbeat never reaches `connected` status in the dashboard
 
 Check `kubectl get pods -n sencai-system` first — a pod that is `Running` but

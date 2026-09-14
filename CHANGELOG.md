@@ -52,6 +52,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
   ConfigMap; `mode: off` renders no policy; a custom `sencai.namespace` moves both the refusal and
   the policy's ServiceAccount and exclusion with it.
 
+  Verified live on the dev cluster (k3s v1.36.4, agent `dev-e73b09c`, backend `dev-4ce890b`),
+  flat-manifest route, in a throwaway namespace removed afterwards:
+  - the chart's render (`secretInjection.namespaces={si-live-test}`, VAP API declared) passes
+    `kubectl apply --dry-run=server` for every object, the policy's CEL included;
+  - `kubectl auth can-i` as the agent's ServiceAccount: get/create/update/delete on secrets in the
+    opted-in namespace yes, patch/list/watch no, create in `default` no;
+  - the agent's heartbeat switched to `enabled`, namespace `ready`, `rbacSelfCheck: ok`;
+  - the policy, by impersonation: creating an unlabelled Secret, one naming another writer,
+    stripping the labels off an owned Secret, taking over a human-created Secret by adding labels,
+    and deleting a foreign Secret were all denied; creating and deleting an owned Secret were
+    allowed; a human deleting the foreign Secret was unaffected. Stripping the labels off the
+    real agent-written Secret was denied too;
+  - end to end: trust → create → value → inject wrote the value into the Secret
+    (`applied_created`, compared in the cluster, never printed); a new value and a second inject
+    replaced it (`applied_updated`, generation 2); revoke deleted the Secret (`deleted`) and left
+    nothing on the Vault path; delete and trust withdrawal followed. Neither the agent's nor the
+    backend's log contained the value, raw or base64.
+
 ### Fixed
 
 - **[2026-09-12] `HTTP_PROXY` was the chart's only `extraEnv` example, and following it now

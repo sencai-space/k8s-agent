@@ -110,6 +110,42 @@ zúžená stejnou disciplínou jako SEC-259 výše:
 
 ---
 
+## Secret Injection — RBAC per namespace + admission policy (chart 0.7.0, 2026-09-14)
+
+`sencai-agent` umí `k8s_secret.apply`/`delete` (zapsat jednu hodnotu do jednoho
+klíče Kubernetes Secretu) a jeho dokumentace i UI platformy tvrdily, že práva
+k tomu vyrábí tenhle chart. Nevyráběl je a UI snippet `secretInjection:` Helm
+tiše ignoroval. Agent se zapnutou funkcí hlásil každý namespace jako
+`rbac missing on secrets`.
+
+- **Opt-in per namespace, výchozí vypnuto.** `secretInjection.enabled` +
+  `namespaces` → v každém namespace `Role`+`RoleBinding` s přesně
+  `get, create, update, delete` na `secrets`. Nikdy `ClusterRole`, nikdy
+  `patch/list/watch` — to jsou právě ta čtyři slovesa, na která se agent ptá
+  přes SelfSubjectAccessReview.
+- **Role nejde zúžit na jména Secretů** (Secret si zákazník volí za běhu),
+  takže uvnitř namespace RBAC dovolí víc než agent. Hranici po Secretu drží
+  agent (`refused_not_owned`) a — na Kubernetes 1.30+ — `ValidatingAdmissionPolicy`:
+  pro požadavky SA agenta API server odmítne CREATE/UPDATE/DELETE Secretu bez
+  vlastnických labelů a anotace `sencai.space/writer` rovné té SA (u UPDATE a
+  DELETE musí nést kontrakt i uložený objekt). Platí ve všech namespace kromě
+  vlastního (tam leží identity Secret bez labelů).
+- **Render odmítne totéž co agent**: `kube-*`, vlastní namespace, ne-DNS-1123,
+  duplicity, > 50, `enabled` bez namespaces a naopak, `enabled` jako string.
+  ⚠️ Pravidla jsou kopie `parseSecretInjectionConfig` — měnit jen společně.
+- **`checksum/config` na podu** — agent čte env jen při startu. Důsledek:
+  **první upgrade na 0.7.0 jednou restartuje pod agenta** i beze změny values.
+- `admissionPolicy.mode: auto` rozhoduje podle `.Capabilities` — na `helm
+  install` z discovery, v `helm template` (bez clusteru) policy chybí, dokud
+  nepředáš `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy`.
+  CI to dělá. Kdo čte výstup `helm template` a policy nevidí, díval se bez
+  toho flagu.
+- Namespace musí existovat — Helm neumí vyrobit Role v neexistujícím
+  namespace a chart namespace záměrně nezakládá (opt-in se týká existujícího
+  workloadu, ne nového místa).
+
+---
+
 ## `imagePullPolicy: Always` — u pohyblivého tagu není volitelná (nález z 2026-08-09)
 
 Výchozí `image.tag` je `dev-latest`, tedy **pohyblivý** tag. S `IfNotPresent`
@@ -132,23 +168,28 @@ tagu je to správně a ušetří registry round-trip při startu každého podu.
 
 ```text
 k8s-agent/
-├── helm/sencai-agent/           # Helm chart (apiVersion v2, verze 0.6.0)
+├── helm/sencai-agent/           # Helm chart (apiVersion v2, verze 0.7.0)
 │   ├── Chart.yaml
-│   ├── values.yaml              # veškerá konfigurace (image, replicaCount, sencai.*, rbac, networkPolicy, health, resources)
+│   ├── values.yaml              # veškerá konfigurace (image, replicaCount, sencai.*, rbac, secretInjection, networkPolicy, health, resources)
 │   ├── ci/lint-values.yaml      # jen pro CI — placeholdery pro sencai.registrationToken/clusterName, viz „Tech stack → CI" níže
+│   ├── ci/secret-injection-values.yaml  # jen pro CI — druhý render se zapnutou Secret Injection (jinak by se ten kód v CI nikdy nespustil)
 │   └── templates/
-│       ├── _helpers.tpl         # sencai-agent.apiPort (odvození egress portu z sencai.apiUrl) + sencai-agent.port (validace portu, fail-closed)
+│       ├── _helpers.tpl         # sencai-agent.apiPort + sencai-agent.port (NetworkPolicy) + sencai-agent.secretInjectionNamespaces / secretInjectionAdmissionPolicy (validace opt-inu, fail-closed)
 │       ├── deployment.yaml      # hlavní workload (Deployment, replicas: 1), securityContext hardening
 │       ├── secret.yaml          # registrationToken Secret (b64enc, required)
 │       ├── clusterrole.yaml     # read-only RBAC (SEC-259 narrowed verbs; nodes/pods/namespaces only)
 │       ├── clusterrolebinding.yaml
 │       ├── role.yaml            # namespace-scoped RBAC pro identity Secret (get/update/create, resourceNames-omezené)
 │       ├── rolebinding.yaml
+│       ├── secretinjection-rbac.yaml             # Role+RoleBinding v KAŽDÉM opt-in namespace (get/create/update/delete na secrets)
+│       ├── secretinjection-admissionpolicy.yaml  # ValidatingAdmissionPolicy — API server pustí SA agenta jen na Secrety, které vlastní
 │       ├── serviceaccount.yaml
 │       ├── configmap.yaml       # non-secret env (SENCAI_API_URL, SENCAI_CLUSTER_NAME, SENCAI_IDENTITY_SECRET_NAME, ...)
 │       └── networkpolicy.yaml   # default-deny egress (SEC-265) — DNS + platform API + kube-apiserver
 ├── manifest/
-│   └── sencai-agent-deployment.yaml  # flat single-file alternativa (bez Helmu) — obsahuje i Role/RoleBinding a (od 2026-08-09) NetworkPolicy
+│   ├── sencai-agent-deployment.yaml  # flat single-file alternativa (bez Helmu) — obsahuje i Role/RoleBinding a (od 2026-08-09) NetworkPolicy
+│   ├── sencai-agent-secret-injection-rbac.yaml       # volitelné, per namespace přes sed (krok 3d v hlavičce deploymentu)
+│   └── sencai-agent-secret-injection-admission.yaml  # volitelné, jednou, Kubernetes 1.30+
 ├── .github/workflows/ci.yml     # helm-lint job (helm lint + helm template render gate, viz „Tech stack → CI")
 ├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-k8s-agent (F4.SECOPS.03)
 ├── CHANGELOG.md
@@ -164,10 +205,10 @@ nebuilduje, jen se aplikuje na cluster.
 
 | Vrstva | Technologie |
 |--------|------------|
-| Balení | Helm chart v2, chart verze `0.6.0`, appVersion `0.1.0` |
+| Balení | Helm chart v2, chart verze `0.7.0`, appVersion `0.1.0` |
 | Alternativa bez Helmu | Flat Kubernetes manifest (`kubectl apply -f`) |
 | Workload | Kubernetes `Deployment` (`apps/v1`), `replicas: 1` — do 2026-08-08 `DaemonSet`, viz sekce „Workload: Deployment, ne DaemonSet" výše |
-| RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) |
+| RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) **+** jen při zapnuté Secret Injection `Role`+`RoleBinding` v každém opt-in namespace a `ValidatingAdmissionPolicy` (viz sekce „Secret Injection" níže) |
 | Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress: DNS (53, scoped na in-cluster resolvery + link-local) + platformní API (port odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265. Od 2026-08-09 i ve flat manifestu; každý port validovaný, prázdné seznamy render odmítne (chart 0.6.0). |
 | Probes | `livenessProbe` `/healthz` + `readinessProbe` `/readyz` na portu `health` (8081) — agent je servíruje z `sencai-agent`'s `internal/k8s/health.go` |
 | Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/` + `Dockerfile.k8sagent`, ne odsud; `publish-dev` job v `sencai-agent/.github/workflows/ci.yml` staví oba images jedním během) |
@@ -196,6 +237,15 @@ nebuilduje, jen se aplikuje na cluster.
   - Probes / health → uprav `templates/deployment.yaml` **i** container spec
     ve flat manifestu, a drž `SENCAI_HEALTH_ADDR` v obou ConfigMapách na
     stejném portu, na který probes míří.
+  - Secret Injection → Role v `templates/secretinjection-rbac.yaml` **i**
+    `manifest/sencai-agent-secret-injection-rbac.yaml`, policy v
+    `templates/secretinjection-admissionpolicy.yaml` **i**
+    `manifest/sencai-agent-secret-injection-admission.yaml`. Navíc dvě
+    závislosti MIMO toto repo: pravidla v `_helpers.tpl` kopírují
+    `parseSecretInjectionConfig` v `sencai-agent`, a jména labelů/anotací
+    v policy jsou vlastnický kontrakt z `sencai-agent/internal/k8s/secretinject.go`
+    („do not rename"). Změna na jedné straně bez druhé = RBAC, které agent
+    nikdy nepoužije, nebo policy, která mu zakáže vlastní zápisy.
 - **Verzování:** bump `helm/sencai-agent/Chart.yaml` pole `version` při každé
   user-facing změně chartu; `appVersion` bump jen když trackuje novou verzi
   `sencai-agent` binárky/image.

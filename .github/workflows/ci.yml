@@ -39,6 +39,36 @@ jobs:
         # including the guards that must keep failing on a broken input.
         run: helm template ci ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml > /dev/null
 
+      - name: Helm template — Secret Injection on (render gate)
+        # The default render leaves Secret Injection off, so none of its
+        # templates or validation would ever execute in the step above. This
+        # renders it on — with the ValidatingAdmissionPolicy API declared, so
+        # that template runs too — and then checks that the refusals still
+        # refuse: a guard that stops failing is exactly the regression this
+        # job exists to catch, and `helm template` exiting 0 would hide it.
+        run: |
+          set -euo pipefail
+          chart=./helm/sencai-agent
+          base="-f $chart/ci/lint-values.yaml -f $chart/ci/secret-injection-values.yaml"
+          vap="--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy"
+          helm template ci $chart $base $vap > /tmp/si.yaml
+          test "$(grep -c '^kind: Role$' /tmp/si.yaml)" -ge 3
+          grep -q '^kind: ValidatingAdmissionPolicy$' /tmp/si.yaml
+          grep -q 'SENCAI_SECRET_INJECTION_NAMESPACES: "app-a,app-b"' /tmp/si.yaml
+          must_fail() {
+            if helm template ci $chart $base "$@" > /dev/null 2>&1; then
+              echo "::error::render accepted what it must refuse: $*"
+              exit 1
+            fi
+          }
+          must_fail --set 'secretInjection.namespaces[0]=kube-system'
+          must_fail --set 'secretInjection.namespaces[0]=sencai-system'
+          must_fail --set 'secretInjection.namespaces[0]=app-a'
+          must_fail --set 'secretInjection.namespaces[0]=Not_A_Namespace'
+          must_fail --set secretInjection.enabled=false
+          must_fail --set-string secretInjection.enabled=true
+          must_fail --set secretInjection.admissionPolicy.mode=required
+
       - name: Validate manifests
         run: |
           kubectl version --client=true 2>/dev/null || true

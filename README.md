@@ -103,7 +103,8 @@ Registration is `POST /api/v1/k8s-agents/register` (token in the body, no auth h
 
 ## RBAC
 
-Two objects, deliberately different in scope.
+Two objects always, deliberately different in scope — plus, only when you opt
+in to Secret Injection, a Role per opted-in namespace and an admission policy.
 
 ### ClusterRole — read-only cluster state
 
@@ -146,6 +147,75 @@ cannot restrict `create` by object name — the object does not exist yet for
 the API server to match against. The agent's own code still only ever names
 one Secret, the one in `SENCAI_IDENTITY_SECRET_NAME`. `patch` is deliberately
 absent: `SaveIdentity` does a get-then-update, never a patch.
+
+### Role per opted-in namespace — Secret Injection (optional, off by default)
+
+| Resource | Verbs                       | Scope                                          |
+|----------|-----------------------------|------------------------------------------------|
+| secrets  | get, create, update, delete | each namespace in `secretInjection.namespaces` |
+
+Secret Injection lets the platform write one secret value into one key of a
+Kubernetes Secret. Nothing is granted until you list a namespace:
+
+```yaml
+secretInjection:
+  enabled: true
+  namespaces:
+    - my-namespace
+```
+
+The chart then renders a `Role` + `RoleBinding` named
+`<release>-sencai-agent-secret-injection` in each listed namespace, and sets
+`SENCAI_SECRET_INJECTION_ENABLED` / `SENCAI_SECRET_INJECTION_NAMESPACES` in the
+ConfigMap. The namespaces must already exist.
+
+- **Never a ClusterRole** — the grant is exactly as wide as the namespaces you
+  opt in. A ClusterRole on `secrets` would expose every Secret in the cluster,
+  `kube-system`'s included, the moment one namespace was opted in.
+- **Exactly four verbs** — the ones the agent's capability self-check asks the
+  API server about (one SelfSubjectAccessReview each, which needs no grant). No
+  `patch`, `list` or `watch`. A namespace missing any of the four is reported as
+  not ready and the platform does not deliver there.
+- **Not narrowed to named Secrets** — the Secret a customer injects into is
+  chosen at runtime, so there is no name to put in `resourceNames`. Inside a
+  listed namespace RBAC therefore allows more than the agent does. The agent
+  refuses any Secret it did not create (ownership labels and annotations —
+  `refused_not_owned`), and the admission policy below makes the API server
+  refuse it too.
+
+Refused at render time, with the same rules the agent applies to its own
+variables: `kube-*` namespaces, the agent's own namespace (`sencai.namespace`),
+names that are not DNS-1123 labels, duplicates, more than 50, `enabled: true`
+with no namespaces and namespaces without `enabled: true`, and `enabled` given
+as a string. A `helm upgrade` that changes any of this rolls the pod (the
+Deployment carries a `checksum/config` annotation) because the agent reads its
+environment only at start.
+
+To list every namespace an agent may write Secrets into:
+`kubectl get role -A -l app.kubernetes.io/component=secret-injection`.
+
+### ValidatingAdmissionPolicy — Secret Injection ownership, enforced by the API server
+
+Rendered with the Roles when the cluster serves
+`admissionregistration.k8s.io/v1` `ValidatingAdmissionPolicy` (Kubernetes
+1.30+). For requests made by **this agent's ServiceAccount only**, it refuses to
+create, update or delete a Secret that does not carry the agent's ownership
+contract: labels `app.kubernetes.io/managed-by=sencai-agent` and
+`app.kubernetes.io/component=secret-injection`, and a `sencai.space/writer`
+annotation naming that ServiceAccount. On update and delete the stored Secret
+must carry it too — so a Secret a human created cannot be taken over by adding
+labels. Other callers are untouched. It applies in every namespace except the
+agent's own (where its unlabelled identity Secret lives), so a Role added by
+hand elsewhere gets the same check.
+
+`secretInjection.admissionPolicy.mode`: `auto` (default — render when served,
+skip otherwise), `required` (refuse to install on a cluster without the API),
+`off`. `helm template` has no cluster, so under `auto` it renders the policy
+only with `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy`.
+
+Without Helm: header step 3d of `manifest/sencai-agent-deployment.yaml`,
+`manifest/sencai-agent-secret-injection-rbac.yaml` (once per namespace) and
+`manifest/sencai-agent-secret-injection-admission.yaml` (once, 1.30+).
 
 ## Identity persistence
 
@@ -213,7 +283,10 @@ A partially-written Secret (only one of the two keys present) is treated as
 | `sencai.namespace` | Namespace for the agent and its identity Secret | `sencai-system` |
 | `sencai.organisationId` | Organisation document ID (**optional** — consistency check only, see Quick Start) | `""` |
 | `sencai.heartbeatIntervalSeconds` | Heartbeat frequency | `30` |
-| `rbac.create` | Create ClusterRole + ClusterRoleBinding **and** the namespace-scoped Role + RoleBinding for the identity Secret | `true` |
+| `rbac.create` | Create ClusterRole + ClusterRoleBinding, the namespace-scoped Role + RoleBinding for the identity Secret, **and** the per-namespace Secret Injection Roles when enabled | `true` |
+| `secretInjection.enabled` | Turn Secret Injection on (a YAML boolean). Requires `namespaces` | `false` |
+| `secretInjection.namespaces` | Existing namespaces the agent may write injected Secrets into. Never `kube-*` or `sencai.namespace`; at most 50 | `[]` |
+| `secretInjection.admissionPolicy.mode` | `auto` / `required` / `off` — the API-server-side ownership check, see RBAC | `auto` |
 | `networkPolicy.create` | Create default-deny-egress NetworkPolicy (DNS + platform API + Kubernetes API server) | `true` |
 | `networkPolicy.apiPort` | Egress port for the Sencai platform API. Empty = derive from `sencai.apiUrl` | `""` |
 | `networkPolicy.dnsPort` | Egress port for DNS resolution | `53` |
@@ -420,6 +493,7 @@ The Helm chart (`helm/sencai-agent/`) and the flat manifest (`manifest/sencai-ag
 - **Security context / seccomp / capabilities** — update `templates/deployment.yaml` **and** the flat manifest's pod spec.
 - **NetworkPolicy** — both artifacts now ship one (the flat manifest gained its equivalent on 2026-08-09). The chart derives the platform-API port from `sencai.apiUrl`; the flat manifest hardcodes it, so any change to the allowed ports must be made in both, and the flat manifest's header must keep telling operators to match it to their own `SENCAI_API_URL`.
 - **Probes / health** — update `templates/deployment.yaml` **and** the flat manifest's container spec, and keep `SENCAI_HEALTH_ADDR` in both ConfigMaps pointing at the same port the probes target.
+- **Secret Injection** — the per-namespace Role lives in `templates/secretinjection-rbac.yaml` **and** `manifest/sencai-agent-secret-injection-rbac.yaml`; the admission policy in `templates/secretinjection-admissionpolicy.yaml` **and** `manifest/sencai-agent-secret-injection-admission.yaml`. Two more things live outside this repo and must move with them: the validation rules in `templates/_helpers.tpl` mirror `sencai-agent`'s `parseSecretInjectionConfig`, and the label/annotation names in the policy are `sencai-agent`'s ownership contract (`internal/k8s/secretinject.go`, marked "do not rename").
 
 Bump `helm/sencai-agent/Chart.yaml` `version` (chart packaging version) on every user-facing chart change, and `appVersion` when it tracks a new `sencai-agent` release. Record all changes under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog format), per monorepo convention.
 
@@ -432,7 +506,13 @@ helm uninstall sencai-agent -n sencai-system
 # Without Helm
 kubectl delete -f manifest/sencai-agent-deployment.yaml
 kubectl delete secret sencai-agent-secret -n sencai-system
+# ...and, if you enabled Secret Injection:
+kubectl delete role,rolebinding -A -l app.kubernetes.io/component=secret-injection
+kubectl delete -f manifest/sencai-agent-secret-injection-admission.yaml
 ```
+
+Uninstalling does not remove Secrets the agent already wrote into opted-in
+namespaces. Revoke the injections in the platform first if they should go.
 
 After uninstalling, the cluster record in the Sencai dashboard will transition to `disconnected` status on the next heartbeat timeout. Use the **Disconnect** button in the dashboard to remove it from the fleet immediately.
 

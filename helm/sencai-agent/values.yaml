@@ -55,6 +55,38 @@ rbac:
   # Set to true to create ClusterRole and ClusterRoleBinding
   create: true
 
+# Secret Injection — lets the platform deliver a secret value into ONE key of a
+# Kubernetes Secret in the namespaces listed here. Off by default, and opt-in
+# per namespace: nothing below grants anything until you list a namespace.
+#
+# With enabled: true the chart renders, for EACH namespace, a Role +
+# RoleBinding with get/create/update/delete on `secrets` (never a
+# ClusterRole, never patch/list/watch), and sets the two agent variables in
+# the ConfigMap. The namespaces must already exist.
+#
+# The Role cannot name individual Secrets — the Secret a customer injects into
+# is chosen at runtime — so inside a listed namespace RBAC allows more than the
+# agent does. The agent refuses any Secret it did not create; the admission
+# policy below makes the API server refuse it too.
+#
+# Refused at render time, same rules as the agent itself: kube-* namespaces,
+# the agent's own namespace (sencai.namespace), duplicates, more than 50,
+# and enabled without namespaces (or the reverse).
+secretInjection:
+  enabled: false
+  namespaces: []
+  # - my-namespace
+  # ValidatingAdmissionPolicy that lets this agent's ServiceAccount create,
+  # update and delete only Secrets it owns (labels
+  # app.kubernetes.io/managed-by=sencai-agent +
+  # app.kubernetes.io/component=secret-injection, and a sencai.space/writer
+  # annotation naming this ServiceAccount) — in every namespace except its
+  # own, so a Role an operator adds by hand is covered too.
+  # auto = render when the cluster serves it (Kubernetes 1.30+),
+  # required = refuse to install without it, off = never.
+  admissionPolicy:
+    mode: auto
+
 # NetworkPolicy — default-deny egress with a narrow allow-list (SEC-265).
 #
 # The defaults below are the three destinations the agent genuinely needs,

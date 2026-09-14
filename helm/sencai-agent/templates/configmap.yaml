@@ -1,3 +1,4 @@
+{{- $secretInjectionNamespaces := include "sencai-agent.secretInjectionNamespaces" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -26,3 +27,9 @@ data:
   # omit it: an omitted key would fall back to the default listener while
   # the probes were gone, leaving a port open that nothing checks.
   SENCAI_HEALTH_ADDR: {{ if .Values.health.enabled }}{{ printf ":%v" .Values.health.port | quote }}{{ else }}""{{ end }}
+  # Secret Injection opt-in (values secretInjection.*). Always rendered, also
+  # when off, so an upgrade that turns the feature off really removes the
+  # namespace list from the agent rather than leaving an old one behind. The
+  # per-namespace Roles come from secretinjection-rbac.yaml.
+  SENCAI_SECRET_INJECTION_ENABLED: {{ if $secretInjectionNamespaces }}"true"{{ else }}"false"{{ end }}
+  SENCAI_SECRET_INJECTION_NAMESPACES: {{ $secretInjectionNamespaces | quote }}

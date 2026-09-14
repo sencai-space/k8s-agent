@@ -8,6 +8,50 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Added
+
+- **[2026-09-14] Secret Injection RBAC, per opted-in namespace, plus an API-server-side ownership
+  check (chart 0.7.0).** `sencai-agent` has shipped `k8s_secret.apply`/`k8s_secret.delete` and its
+  documentation said "the k8s-agent chart creates [the Role] per opted-in namespace", and the
+  platform UI tells operators to paste `secretInjection: {enabled, namespaces, admissionPolicy}`
+  into their values — but neither artifact here had any of it. An agent with the feature enabled
+  reported every namespace as `rbac missing on secrets: get, create, update, delete`, and the
+  pasted values were silently ignored by Helm.
+
+  - `values.yaml`: `secretInjection.enabled` (default `false`), `secretInjection.namespaces`,
+    `secretInjection.admissionPolicy.mode` (`auto` default / `required` / `off`).
+  - `templates/secretinjection-rbac.yaml`: one `Role` + `RoleBinding` per listed namespace —
+    `get, create, update, delete` on `secrets`, never a ClusterRole, never `patch/list/watch`.
+    Rendered only with `rbac.create`.
+  - `templates/secretinjection-admissionpolicy.yaml`: a `ValidatingAdmissionPolicy` + binding that,
+    for this agent's ServiceAccount only, refuses to create/update/delete any Secret without the
+    agent's ownership labels and a `sencai.space/writer` annotation naming it (on update/delete the
+    stored Secret too), in every namespace except the agent's own. `auto` renders it when the
+    cluster serves `admissionregistration.k8s.io/v1` (Kubernetes 1.30+).
+  - `_helpers.tpl`: render-time validation identical to `sencai-agent`'s
+    `parseSecretInjectionConfig` — DNS-1123 labels, no `kube-*`, not `sencai.namespace`, no
+    duplicates, ≤ 50, enabled ⇔ non-empty, a real boolean.
+  - `configmap.yaml`: `SENCAI_SECRET_INJECTION_ENABLED` / `SENCAI_SECRET_INJECTION_NAMESPACES`,
+    always rendered (an upgrade that turns the feature off must clear the list, not leave it).
+  - `deployment.yaml`: a `checksum/config` pod annotation, because the agent reads its environment
+    only at start. ⚠️ **This changes the pod template for every existing install: the first upgrade
+    to 0.7.0 rolls the agent pod once**, whatever the values.
+  - Flat install: header step 3d, the two ConfigMap keys (off), and two new files,
+    `manifest/sencai-agent-secret-injection-rbac.yaml` (per namespace, via `sed`; the placeholder is
+    an invalid name so an unedited apply fails) and `manifest/sencai-agent-secret-injection-admission.yaml`.
+  - CI: a second render gate with Secret Injection on (`ci/secret-injection-values.yaml`) that also
+    asserts seven refusals still refuse — the default render never executes any of this code.
+
+  Verified with helm v3.14.0 (the CI pin), not assumed: `helm lint` passes; the default render is
+  unchanged apart from the two ConfigMap keys (`"false"`/`""`) and the checksum annotation, with one
+  Role and no policy; the CI step runs green verbatim; each refusal fails with its own message
+  (`kube-system`, `sencai-system`, a duplicate, `Not_A_Namespace`, a 64-char name, 51 namespaces,
+  enabled without namespaces and the reverse, `enabled: "true"`, `mode: required` without the API,
+  an unknown mode); 50 namespaces and a 63-char name are accepted; blank list entries are skipped;
+  `rbac.create: false` renders no Secret Injection Role but still turns the feature on in the
+  ConfigMap; `mode: off` renders no policy; a custom `sencai.namespace` moves both the refusal and
+  the policy's ServiceAccount and exclusion with it.
+
 ### Fixed
 
 - **[2026-09-12] `HTTP_PROXY` was the chart's only `extraEnv` example, and following it now

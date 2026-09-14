@@ -44,6 +44,25 @@
 #        imagePullSecrets:
 #          - name: sencai-agent-pull
 #
+#   3d. OPTIONAL — Secret Injection (off by default). Lets the platform write
+#      a secret value into one key of a Kubernetes Secret, only in namespaces
+#      you opt in:
+#        - in the ConfigMap below set SENCAI_SECRET_INJECTION_ENABLED: "true"
+#          and SENCAI_SECRET_INJECTION_NAMESPACES to a comma-separated list
+#          of existing namespaces (never kube-*, never sencai-system — the
+#          agent refuses both, and turns the feature off with a config error
+#          shown in the platform);
+#        - for EACH of those namespaces, grant the Role + RoleBinding:
+#            sed 's/NAMESPACE_TO_OPT_IN/my-namespace/g' \
+#              sencai-agent-secret-injection-rbac.yaml | kubectl apply -f -
+#        - on Kubernetes 1.30+, once, the admission policy that makes the API
+#          server refuse any Secret the agent does not own:
+#            kubectl apply -f sencai-agent-secret-injection-admission.yaml
+#        - the agent reads the ConfigMap only at start, so if it is already
+#          running:
+#            kubectl -n sencai-system rollout restart deployment/sencai-agent
+#      The Helm chart does all four from its secretInjection.* values.
+#
 #   4. Apply:
 #      kubectl apply -f sencai-agent-deployment.yaml
 #
@@ -216,6 +235,10 @@ data:
   # in which case delete both probe blocks too, or the kubelet will probe a
   # port nothing is listening on and restart the pod forever.
   SENCAI_HEALTH_ADDR: ":8081"
+  # Secret Injection — off. Turning it on takes more than these two values
+  # (per-namespace RBAC, a restart): see header step 3d.
+  SENCAI_SECRET_INJECTION_ENABLED: "false"
+  SENCAI_SECRET_INJECTION_NAMESPACES: ""                # e.g. "app-a,app-b"
 
 ---
 # Default-deny egress (SEC-265) — mirrors helm/sencai-agent/templates/networkpolicy.yaml.

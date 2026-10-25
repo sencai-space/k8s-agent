@@ -8,6 +8,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Security (2026-10-25, the moving `dev-latest` image tag; chart 0.7.1)
+
+- **Finding:** both the chart and the flat manifest default to `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` with `imagePullPolicy: Always`. Every pod start in a customer cluster pulls whatever was published last, unreviewed and unsigned, into a pod that holds a cluster-wide read ClusterRole (and, with Secret Injection, write access to Secrets in the opted-in namespaces).
+- **What is NOT changed, and why:** the default tag stays `dev-latest`. There is no versioned tag to prescribe. Read from `sencai-agent` on `origin/main`: `ci.yml` publishes `sencai-k8s-agent` only as `dev-latest`, `prod-latest` and `prod-<commit sha>`; `release.yml` (signed, semver-tagged, cosign/KMS) builds the host-fleet image only. The registry itself could not be listed (the package is private and the `gh` token has no `read:packages`), so which `prod-<sha>` tags actually exist is unverified. A hard requirement for an explicit tag would break every existing install and name a tag that may not exist.
+- **Added:** `image.digest` (optional, default empty). When set, the container runs `<repository>@<digest>` and `image.tag` is not used to pull. A value that is not `sha256:<64 lowercase hex>` fails `helm template`/`install` instead of surfacing as `InvalidImageName` on every pod start. New helper `sencai-agent.image` in `_helpers.tpl`; `deployment.yaml` uses it.
+- **Added:** `templates/NOTES.txt`, printed by `helm install`/`upgrade` while `image.tag` is `latest` or ends in `-latest` and no digest is set; it names the risk and the two ways to pin.
+- **Docs and comments:** warning comments next to `image:` in `values.yaml` and in the flat manifest (with the `@sha256:` replacement line), a "Pinning the image" section in `README.md`, a section in `CLAUDE.md`. The old examples that suggested pinning to `:0.2.0` are gone: no such tag exists for this image.
+- Chart `version` 0.7.0 -> 0.7.1. Default behaviour is unchanged: `helm template` with the CI values renders byte-identical output to before (463 lines; 614 with Secret Injection on).
+- Checked: Helm v4.2.3 (host) `helm lint`, default render identical to before, `image.digest` renders `repo@sha256:...`, four malformed digests (`sha256:abc`, upper-case hex, `latest`, `sha512:...`) refused, `helm install --dry-run=client` prints the warning for `dev-latest` and `prod-latest` and nothing for a digest, `prod-abc123` or `0.2`; Helm v3.14.0 (the CI version, in a container) `helm lint`, default render, Secret-Injection render (`Role` count and `ValidatingAdmissionPolicy`), digest render and bad-digest refusal. All 10 documents of the flat manifest still parse as YAML. Not checked: `NOTES.txt` output under Helm 3.14 (`helm template` does not render it and `install --dry-run` there needs a reachable cluster), an install on a real cluster, the registry contents.
+- **Still open:** publish a signed (cosign) and versioned tag for `sencai-k8s-agent` from `sencai-agent`, document `cosign verify`, then make `image.tag` a required value. No CI step covers `image.digest` yet (changing `.github/workflows/ci.yml` was left out).
+
 ### Added
 
 - **[2026-09-14] Secret Injection RBAC, per opted-in namespace, plus an API-server-side ownership

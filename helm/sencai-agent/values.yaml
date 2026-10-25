@@ -1,9 +1,26 @@
 # Default values for sencai-agent Helm chart.
 # Override these values via --set or a custom values.yaml file.
 
+# ⚠️ The default tag `dev-latest` is a MOVING tag, and this chart runs it with
+# pullPolicy Always: every pod start (reschedule, node drain, upgrade) pulls
+# whatever was published last, unreviewed and unsigned, into a pod that holds
+# a cluster-wide read ClusterRole (and, with secretInjection, Secret write
+# access in the opted-in namespaces). The default stays only because no
+# versioned tag exists to prescribe: sencai-agent's ci.yml publishes
+# `dev-latest`, `prod-latest` and per-commit `prod-<commit sha>` for
+# sencai-k8s-agent, and release.yml (the signed, semver-tagged path) builds
+# the host-fleet image only. For anything beyond a throwaway cluster pin the
+# image by content with `digest` below (helm renders NOTES.txt as a reminder
+# while a moving tag is in use).
 image:
   repository: ghcr.io/sencai-space/sencai-k8s-agent
   tag: dev-latest
+  # Optional. `sha256:<64 hex>`: when set the container runs
+  # `<repository>@<digest>` and `tag` is ignored for pulling. Resolve it with
+  # `docker buildx imagetools inspect <repository>:<tag>`. A malformed value
+  # fails `helm template`/`install`. With a digest, pullPolicy may go back to
+  # IfNotPresent.
+  digest: ""
   # Always, protože výchozí tag výše (`dev-latest`) je POHYBLIVÝ. S IfNotPresent
   # si uzel nechá první stažený image navždy, nová verze se nikdy nenasadí a
   # rollout přitom skončí "úspěšně" — chyba se neprojeví nikde než v chování.

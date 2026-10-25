@@ -1,0 +1,11 @@
+{{- if and (not .Values.image.digest) (or (eq (toString .Values.image.tag) "latest") (hasSuffix "-latest" (toString .Values.image.tag))) }}
+WARNING: the agent runs {{ .Values.image.repository }}:{{ .Values.image.tag }}, a MOVING tag.
+Whatever is published under it next is what your cluster pulls on the next pod
+start (imagePullPolicy is {{ .Values.image.pullPolicy }}), with no review, no
+signature check and no way to roll back to what ran yesterday.
+
+For a production cluster pin the image by content:
+  --set image.digest=sha256:<64 hex>      (resolve it with: docker buildx imagetools inspect {{ .Values.image.repository }}:{{ .Values.image.tag }})
+or, less strict, to a per-commit tag such as prod-<commit sha>. No semver tag is
+published for this image yet. See the "Pinning the image" section of the README.
+{{- end }}

@@ -67,7 +67,7 @@ spec:
           {{- toYaml .Values.securityContext.seccompProfile | nindent 10 }}
       containers:
         - name: sencai-agent
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: {{ include "sencai-agent.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}

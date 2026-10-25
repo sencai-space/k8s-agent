@@ -1,4 +1,29 @@
 {{/*
+sencai-agent.image — the image reference the agent container runs.
+
+`image.digest` (optional, default empty) pins the container by content:
+the reference becomes `<repository>@sha256:<64 hex>` and `image.tag` is
+no longer used to pull. A digest is the only reference that cannot move
+under you, and it is the supported way to pin today because no versioned
+(semver) tag is published for sencai-k8s-agent — only the moving
+`dev-latest` / `prod-latest` and per-commit `dev-*` / `prod-<commit sha>`
+tags exist (sencai-agent's ci.yml). A malformed digest is refused at
+render time rather than left for the kubelet to reject as an
+InvalidImageName on every pod start.
+*/}}
+{{- define "sencai-agent.image" -}}
+{{- if .Values.image.digest -}}
+{{- $digest := toString .Values.image.digest -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}
+{{- fail (printf "image.digest must look like sha256:<64 lowercase hex characters>, got %q" $digest) -}}
+{{- end -}}
+{{- printf "%s@%s" .Values.image.repository $digest -}}
+{{- else -}}
+{{- printf "%s:%s" .Values.image.repository (toString .Values.image.tag) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 sencai-agent.apiPort — the TCP port the agent will actually connect to
 when it calls the Sencai platform API, derived from sencai.apiUrl.
 

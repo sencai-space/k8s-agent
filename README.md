@@ -274,7 +274,8 @@ A partially-written Secret (only one of the two keys present) is treated as
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `image.repository` | Agent container image | `ghcr.io/sencai-space/sencai-k8s-agent` |
-| `image.tag` | Image tag | `dev-latest` |
+| `image.tag` | Image tag. `dev-latest` is a moving tag — see "Pinning the image" | `dev-latest` |
+| `image.digest` | Optional `sha256:<64 hex>`; when set the container runs `<repository>@<digest>` and `image.tag` is not used to pull | `""` |
 | `image.pullPolicy` | Must stay `Always` while `image.tag` is a moving tag — see below | `Always` |
 | `replicaCount` | Agent pods. Keep at 1 — more just duplicates the cluster registration | `1` |
 | `sencai.apiUrl` | Sencai platform API URL | `https://app.sencai.space` |
@@ -313,8 +314,44 @@ This is not hypothetical. It cost a debugging session on 2026-08-09 while
 verifying identity persistence: the pod was running an older build and it
 looked like a bug in the new code.
 
-If you pin an immutable tag (`:0.2.0`, or a digest), switching back to
+If you pin the image by digest (`image.digest`), switching back to
 `IfNotPresent` is correct and saves a registry round-trip per pod start.
+
+### Pinning the image
+
+The default `image.tag` is `dev-latest` and the chart and the flat manifest
+both run it with `imagePullPolicy: Always`. That means every pod start (a
+reschedule, a node drain, a `helm upgrade`) pulls whatever was published last
+— unreviewed, unsigned, and with no way to go back to what ran yesterday —
+into a pod that holds a cluster-wide read ClusterRole (and, with
+`secretInjection`, write access to Secrets in the namespaces you opted in).
+`helm install` prints a warning about it for as long as a `*-latest` tag is in
+use.
+
+The default is still `dev-latest` because there is **no versioned tag to
+prescribe**: as of 2026-10-25, `sencai-agent`'s `ci.yml` publishes
+`sencai-k8s-agent` as `dev-latest`, `prod-latest` and `prod-<commit sha>`
+(on pushes to `main` that run CI), and its signed, semver-tagged release
+workflow builds the host-fleet image only. The registry itself was not listed
+for this note (the package is private and the token used lacked
+`read:packages`), so which `prod-<sha>` tags actually exist is unverified.
+
+What you can do today is pin by content:
+
+```bash
+# resolve the digest of the build you have reviewed (needs access to the private image)
+docker buildx imagetools inspect ghcr.io/sencai-space/sencai-k8s-agent:dev-latest
+
+helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
+  --set image.digest=sha256:<64 hex> \
+  --set image.pullPolicy=IfNotPresent \
+  ...
+```
+
+For the flat manifest, replace the `image:` line with
+`ghcr.io/sencai-space/sencai-k8s-agent@sha256:<64 hex>`. A malformed
+`image.digest` is refused at render time. The right fix, a signed and
+versioned tag, has to be published from `sencai-agent` first.
 
 ## Security
 

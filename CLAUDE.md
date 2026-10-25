@@ -158,9 +158,26 @@ perzistence identity: pod běžel starý build a vypadalo to jako chyba v novém
 kódu.
 
 Hodnota je proto `Always` v obou artefaktech (`values.yaml` klíč
-`image.pullPolicy`, flat manifest natvrdo). **Kdo si připne neměnný tag**
-(`:0.2.0`, nebo digest), může a má se vrátit k `IfNotPresent` — u neměnného
-tagu je to správně a ušetří registry round-trip při startu každého podu.
+`image.pullPolicy`, flat manifest natvrdo). **Kdo si připne digest**
+(`image.digest`, resp. `image: …@sha256:…` ve flat manifestu), může a má se
+vrátit k `IfNotPresent` — u neměnné reference je to správně a ušetří registry
+round-trip při startu každého podu.
+
+### Pohyblivý tag `dev-latest` je i bezpečnostní problém (2026-10-25)
+
+Pod s clusterovým ClusterRole (a s `secretInjection` i zápisem do Secretů) si při
+každém startu stáhne to, co bylo naposledy publikováno — bez review, bez podpisu,
+bez cesty zpět. Výchozí hodnota se **nemění**, protože neexistuje verzovaný tag,
+který by šlo předepsat: `sencai-agent`'s `ci.yml` publikuje `sencai-k8s-agent` jen
+jako `dev-latest`, `prod-latest` a `prod-<commit sha>` a podepsaný semver release
+(`release.yml`) staví jen host-fleet image (přečteno z `origin/main` repa
+`sencai-agent`; registr sám jsem nevylistoval — balíček je privátní a token neměl
+`read:packages`, takže které `prod-<sha>` tagy reálně existují, je neověřeno).
+Co chart umí dnes: `image.digest` (volitelný `sha256:<64 hex>`, špatný tvar selže při
+renderu), `templates/NOTES.txt` s varováním, dokud běží `*-latest` bez digestu, a
+varovné komentáře u `image:` ve `values.yaml` i ve flat manifestu. **Nedořešeno:**
+podepsaný a verzovaný tag z `sencai-agent` (+ `cosign verify` v dokumentaci) — pak
+jde výchozí `image.tag` nahradit povinnou hodnotou.
 
 ---
 

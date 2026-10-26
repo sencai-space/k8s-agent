@@ -298,7 +298,7 @@ A partially-written Secret (only one of the two keys present) is treated as
 | `networkPolicy.extraEgressRules` | Extra raw egress rules (e.g. an egress proxy) | `[]` |
 | `health.enabled` | Serve `/healthz`+`/readyz` and attach the probes | `true` |
 | `health.port` | Port for the agent's probe listener | `8081` |
-| `health.liveness` / `health.readiness` | Probe timing (`initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`) | see `values.yaml` |
+| `health.startup` / `health.liveness` / `health.readiness` | Probe timing (`initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`) | see `values.yaml` |
 | `resources.limits.memory` | Memory limit per pod | `128Mi` |
 | `resources.limits.cpu` | CPU limit per pod | `100m` |
 

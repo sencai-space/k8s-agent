@@ -98,6 +98,11 @@ spec:
             - name: health
               containerPort: {{ .Values.health.port }}
               protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            {{- toYaml .Values.health.startup | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /healthz

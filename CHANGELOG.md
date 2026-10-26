@@ -8,6 +8,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Changed (2026-10-26, probes that survive a cold start of a loaded node; chart 0.7.2)
+
+- **Why:** the dev agent had 105+ restarts in 41 days. The main cause was in the binary (it treated an ingress answer as a dead token and exited; fixed in `sencai-agent`, see its changelog), but on a freshly started VM with ~44 pods coming up, a 5 s probe timeout on a trivial handler is also marginal.
+- **Added:** `startupProbe` on `/healthz` in the chart (`health.startup`, rendered only when `health.enabled`) and in the flat manifest: `periodSeconds: 10`, `timeoutSeconds: 10`, `failureThreshold: 30`, i.e. up to 5 minutes for the first answer. Liveness does not run until it has succeeded once.
+- **Changed:** `timeoutSeconds` of liveness and readiness 5 -> 10 (chart defaults and flat manifest). Periods and failure thresholds are unchanged, so a genuinely wedged agent is still restarted after the same sustained failure; liveness still does not depend on the backend being reachable.
+- Chart `version` 0.7.1 -> 0.7.2.
+- Checked: `helm lint` (v4 on the host) with the CI lint values, `helm template` shows the `startupProbe` and no probe at all with `health.enabled=false`, all 10 documents of the flat manifest parse as YAML. Not checked: a rollout on a cluster (the dev VM is off), the effect on restart counts.
+
 ### Security (2026-10-25, the moving `dev-latest` image tag; chart 0.7.1)
 
 - **Finding:** both the chart and the flat manifest default to `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` with `imagePullPolicy: Always`. Every pod start in a customer cluster pulls whatever was published last, unreviewed and unsigned, into a pod that holds a cluster-wide read ClusterRole (and, with Secret Injection, write access to Secrets in the opted-in namespaces).

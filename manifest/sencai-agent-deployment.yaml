@@ -440,13 +440,28 @@ spec:
           # stopped advancing at all, which a restart genuinely fixes;
           # tying it to a remote dependency would turn one backend outage
           # into a fleet-wide crash loop.
+          #
+          # startupProbe (2026-10-26): while it has not succeeded once, the
+          # liveness probe does not run. On a cold start of a loaded node
+          # (a VM that was just started and is bringing up dozens of pods)
+          # the kubelet's early probes can time out on a process that is
+          # fine; with this, the container gets up to 5 minutes (30 x 10 s) to
+          # answer /healthz the first time, instead of being killed by the
+          # liveness probe while the node is still busy.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               path: /healthz
               port: health
             initialDelaySeconds: 10
             periodSeconds: 30
-            timeoutSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 4
           # Readiness is the operationally interesting one: registered AND
           # heartbeats being accepted. Failing it marks the pod NotReady
@@ -459,7 +474,7 @@ spec:
               port: health
             initialDelaySeconds: 5
             periodSeconds: 15
-            timeoutSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 3
           resources:
             limits:

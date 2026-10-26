@@ -214,10 +214,19 @@ serviceAccount:
 health:
   enabled: true
   port: 8081
+  # While the startup probe has not succeeded once, liveness does not run.
+  # A cold start of a loaded node (a VM just started, dozens of pods coming
+  # up) can make the kubelet's first probes time out on a process that is
+  # fine; this gives the container up to 5 minutes (30 x 10 s) to answer
+  # /healthz the first time instead of being killed meanwhile.
+  startup:
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 30
   liveness:
     initialDelaySeconds: 10
     periodSeconds: 30
-    timeoutSeconds: 5
+    timeoutSeconds: 10
     # 4 × 30s on top of the agent's own 2-minute-minimum "no progress"
     # window — a restart is a real intervention, so it should take a
     # sustained failure, not one slow response.
@@ -225,7 +234,7 @@ health:
   readiness:
     initialDelaySeconds: 5
     periodSeconds: 15
-    timeoutSeconds: 5
+    timeoutSeconds: 10
     failureThreshold: 3
 
 # Resource limits and requests

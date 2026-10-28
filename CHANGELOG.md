@@ -8,6 +8,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Added (2026-10-28, node utilisation for capacity forecasting)
+
+- ClusterRole in both `manifest/sencai-agent-deployment.yaml` and the Helm chart gets `metrics.k8s.io` `nodes` `list` (read-only) so the agent can report cluster CPU/memory utilisation in its heartbeat. Without metrics-server in the cluster, or with an older ClusterRole, the agent reports no usage and everything else is unchanged. Needs the agent build that carries the usage collector (`sencai-agent` `internal/k8s/usage.go`).
+
 ### Changed (2026-10-26, probes that survive a cold start of a loaded node; chart 0.7.2)
 
 - **Why:** the dev agent had 105+ restarts in 41 days. The main cause was in the binary (it treated an ingress answer as a dead token and exited; fixed in `sencai-agent`, see its changelog), but on a freshly started VM with ~44 pods coming up, a 5 s probe timeout on a trivial handler is also marginal.

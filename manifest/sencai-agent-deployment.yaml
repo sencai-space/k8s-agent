@@ -131,6 +131,12 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
+  # Node utilisation for capacity forecasting (2026-10-28): the metrics API
+  # (metrics-server) list of node usage, read-only. Without it, or without
+  # metrics-server, the agent just reports no usage.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["list"]
   # services/deployments/daemonsets were REMOVED here (2026-08-08) — a
   # direct grep of sencai-agent's internal/k8s/collector.go confirmed it
   # calls only Nodes().List(), Pods(NamespaceAll).List(), and

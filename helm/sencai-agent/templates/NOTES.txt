@@ -9,3 +9,45 @@ For a production cluster pin the image by content:
 or, less strict, to a per-commit tag such as prod-<commit sha>. No semver tag is
 published for this image yet. See the "Pinning the image" section of the README.
 {{- end }}
+{{- if include "sencai-agent.inventoryEnabled" . }}
+
+CLUSTER INVENTORY is ON (inventory.enabled). Every {{ include "sencai-agent.inventoryInterval" . }} s the agent reports to the platform:
+  sections   {{ include "sencai-agent.inventorySections" . }}
+  namespaces allow [{{ include "sencai-agent.inventoryNamespaces" (dict "list" .Values.inventory.namespaces.allow "where" "inventory.namespaces.allow") }}]  deny [{{ include "sencai-agent.inventoryNamespaces" (dict "list" .Values.inventory.namespaces.deny "where" "inventory.namespaces.deny") }}]  (empty allow = every namespace; deny wins)
+It is read-only and sends an allowlisted projection: no environment values, arguments, volumes, secret
+references or annotations, and no Secret is ever listed or read (an Ingress TLS entry only names one).
+{{- if eq (include "sencai-agent.inventoryDryRun" .) "print" }}
+dryRun is "print": every chunk is LOGGED exactly as it would be sent, and nothing is sent. Read it with
+  kubectl -n {{ .Values.sencai.namespace | default "sencai-system" }} logs deploy/{{ .Release.Name }}-sencai-agent
+{{- else if eq (include "sencai-agent.inventoryDryRun" .) "summary" }}
+dryRun is "summary": counts are logged and nothing is sent.
+{{- else }}
+To see exactly what would be sent before anything leaves the cluster, set inventory.dryRun=print and read the agent's log.
+{{- end }}
+{{- if not (has "rbac" (splitList "," (include "sencai-agent.inventorySections" .))) }}
+RBAC bindings are NOT collected (inventory.sections.rbac is off).
+{{- end }}
+{{- if not (has "argo" (splitList "," (include "sencai-agent.inventorySections" .))) }}
+Argo CD Applications are NOT collected (inventory.sections.argo is off).
+{{- end }}
+{{- if include "sencai-agent.inventoryExtraRBAC" . }}
+{{- if .Values.rbac.create }}
+Permissions: the extra reads of the sections above are in ClusterRole {{ .Release.Name }}-sencai-agent-inventory (verb `list` only).
+{{- else }}
+rbac.create is false, so YOU must grant the extra reads - verb `list` and nothing else - to ServiceAccount
+{{ .Values.sencai.namespace | default "sencai-system" }}/{{ .Values.serviceAccount.name | default "sencai-agent" }}. Until you do the platform shows those sections as "forbidden":
+{{- $sections := splitList "," (include "sencai-agent.inventorySections" .) }}
+{{- if has "networkPolicies" $sections }}
+  networking.k8s.io: networkpolicies
+{{- end }}
+{{- if has "ingresses" $sections }}
+  networking.k8s.io: ingresses
+{{- end }}
+{{- if has "rbac" $sections }}
+  rbac.authorization.k8s.io: clusterroles, clusterrolebindings, roles, rolebindings
+{{- end }}
+{{- end }}
+{{- end }}
+Memory: the agent runs with inventory.resources over resources (limit {{ .Values.inventory.resources.limits.memory }}) and GOMEMLIMIT={{ .Values.inventory.goMemLimit }}.
+The first upgrade to this chart version restarts the agent pod once (its ConfigMap changed).
+{{- end }}

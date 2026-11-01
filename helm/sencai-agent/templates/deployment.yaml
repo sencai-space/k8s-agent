@@ -87,6 +87,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-sencai-agent-secret
                   key: registrationToken
+            {{- if include "sencai-agent.inventoryEnabled" . }}
+            # The inventory lists a whole cluster and projects it in memory; a soft limit a
+            # little under the container limit makes the Go runtime collect garbage before
+            # the container is OOM-killed. Placed before extraEnv, so one there wins.
+            - name: GOMEMLIMIT
+              value: {{ .Values.inventory.goMemLimit | default "200MiB" | quote }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -115,7 +122,7 @@ spec:
             {{- toYaml .Values.health.readiness | nindent 12 }}
           {{- end }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- include "sencai-agent.inventoryResources" . | nindent 12 }}
           volumeMounts:
             # Temp dir for agent state (read-only root fs requires writable /tmp)
             - name: tmp

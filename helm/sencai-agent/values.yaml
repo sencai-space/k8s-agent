@@ -104,6 +104,70 @@ secretInjection:
   admissionPolicy:
     mode: auto
 
+# Cluster inventory — lets the agent report WHAT runs in the cluster: nodes, namespaces,
+# network policies, pods aggregated to workloads (with the images and digests that run),
+# ingresses and, if you choose, RBAC bindings and Argo CD Applications. OFF by default:
+# with enabled: false this chart renders exactly what 0.7.2 rendered (plus the
+# SENCAI_INVENTORY_* keys in the ConfigMap saying "off"), and nothing new is read.
+#
+# Enabling is the consent act. The agent is read-only (it has no write verb for this) and
+# sends an allowlisted projection, never the objects: no environment values, no arguments,
+# no volumes or secret references, no annotations (they can hold a copy of the whole applied
+# manifest), no Secret is ever listed or read; Ingress TLS secret NAMES only; RBAC roles are
+# reduced to risk tags. `dryRun: print` logs exactly what would be sent and sends nothing.
+#
+# RBAC: nodes, namespaces and workloads need nothing beyond the ClusterRole above. The other
+# sections need a SECOND ClusterRole, <release>-sencai-agent-inventory, rendered only when
+# enabled and rbac.create are both true, and holding `list` and nothing else (never get,
+# watch, secrets, configmaps or serviceaccounts):
+#   networkPolicies -> networking.k8s.io networkpolicies
+#   ingresses       -> networking.k8s.io ingresses
+#   rbac            -> rbac.authorization.k8s.io clusterroles, clusterrolebindings, roles, rolebindings
+#   argo            -> argoproj.io applications
+# With rbac.create: false you grant those reads yourself (NOTES.txt prints them) and a section
+# whose permission is missing is reported as "forbidden" - never as clean.
+#
+# The pod reads its environment once, so the first `helm upgrade` to this chart restarts it once.
+inventory:
+  # Master switch. A real YAML boolean: the string "true" is refused, not coerced.
+  enabled: false
+  # Seconds between inventories: 60..86400. Below 300 is for pilots and loads the API server.
+  # An unchanged cluster costs one small request per interval.
+  intervalSeconds: 900
+  # "" (off) | summary (log counts only) | print (log every chunk exactly as it would be sent).
+  # Both modes send NOTHING to the platform.
+  dryRun: ""
+  # Which namespaces are inventoried. An entry is an exact namespace name or a prefix ending in
+  # one `*` (e.g. "team-*"); at most 50 each, no duplicates. Empty allow = every namespace.
+  # deny always wins over allow. A namespace a list excludes is never read as far as the API
+  # allows (an allow list of exact names lists namespace by namespace) and never sent.
+  namespaces:
+    allow: []
+    deny: []
+  # Which sections are collected. At least one must be true while enabled.
+  sections:
+    nodes: true             # no extra RBAC
+    namespaces: true        # no extra RBAC
+    workloads: true         # no extra RBAC (listing pods is already granted)
+    networkPolicies: true   # networking.k8s.io networkpolicies: list
+    ingresses: true         # networking.k8s.io ingresses: list
+    rbac: false             # rbac.authorization.k8s.io clusterroles/clusterrolebindings/roles/rolebindings: list
+                            # OFF by default: reports who holds cluster-admin and similar, and subject names
+                            # (a User subject can be an e-mail address) are personal data
+    argo: false             # argoproj.io applications: list (optional; a cluster without Argo CD reports not_installed)
+  # Applied over `resources` above ONLY while inventory.enabled: listing a big cluster and
+  # projecting it needs more than the 128Mi the plain agent gets.
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 96Mi
+  # GOMEMLIMIT while enabled, a little under the memory limit so the Go runtime collects
+  # garbage before the container is OOM-killed. A GOMEMLIMIT in extraEnv wins.
+  goMemLimit: 200MiB
+
 # NetworkPolicy — default-deny egress with a narrow allow-list (SEC-265).
 #
 # The defaults below are the three destinations the agent genuinely needs,

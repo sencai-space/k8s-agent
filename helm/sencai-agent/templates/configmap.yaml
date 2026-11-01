@@ -1,4 +1,6 @@
 {{- $secretInjectionNamespaces := include "sencai-agent.secretInjectionNamespaces" . -}}
+{{- $inventoryEnabled := include "sencai-agent.inventoryEnabled" . -}}
+{{- $inventoryNamespaces := .Values.inventory.namespaces | default dict -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -33,3 +35,15 @@ data:
   # per-namespace Roles come from secretinjection-rbac.yaml.
   SENCAI_SECRET_INJECTION_ENABLED: {{ if $secretInjectionNamespaces }}"true"{{ else }}"false"{{ end }}
   SENCAI_SECRET_INJECTION_NAMESPACES: {{ $secretInjectionNamespaces | quote }}
+  # Cluster inventory (values inventory.*). Always rendered, also when off, for the
+  # same reason as the Secret Injection keys: an upgrade that turns the feature off must
+  # really remove the old values from the agent. SENCAI_INVENTORY_SECTIONS is never
+  # empty (the agent reads set-but-empty as a configuration error); the namespace lists
+  # and the dry-run mode are empty on purpose. The ClusterRole the extra sections need is
+  # inventory-clusterrole.yaml.
+  SENCAI_INVENTORY_ENABLED: {{ if $inventoryEnabled }}"true"{{ else }}"false"{{ end }}
+  SENCAI_INVENTORY_INTERVAL: {{ include "sencai-agent.inventoryInterval" . | quote }}
+  SENCAI_INVENTORY_SECTIONS: {{ include "sencai-agent.inventorySections" . | quote }}
+  SENCAI_INVENTORY_NAMESPACES_ALLOW: {{ include "sencai-agent.inventoryNamespaces" (dict "list" $inventoryNamespaces.allow "where" "inventory.namespaces.allow") | quote }}
+  SENCAI_INVENTORY_NAMESPACES_DENY: {{ include "sencai-agent.inventoryNamespaces" (dict "list" $inventoryNamespaces.deny "where" "inventory.namespaces.deny") | quote }}
+  SENCAI_INVENTORY_DRY_RUN: {{ include "sencai-agent.inventoryDryRun" . | quote }}

@@ -201,3 +201,171 @@ true
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+sencai-agent.inventoryEnabled — validate inventory.enabled and emit "true" when the
+cluster inventory is on, the empty string when it is off. A real boolean is
+required: the string "true" is refused, not coerced, the same rule as
+secretInjection.enabled, so a quoted value cannot silently mean either.
+*/}}
+{{- define "sencai-agent.inventoryEnabled" -}}
+{{- $inv := .Values.inventory | default dict -}}
+{{- $enabled := $inv.enabled | default false -}}
+{{- if not (kindIs "bool" $enabled) -}}
+{{- fail (printf "inventory.enabled must be true or false (a YAML boolean, not a string), got %v" $enabled) -}}
+{{- end -}}
+{{- if $enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventoryInterval — inventory.intervalSeconds as a bare integer,
+60..86400 (sencai-agent's SENCAI_INVENTORY_INTERVAL has the same range). Anything
+else fails the render: the agent would turn the feature off with a configuration
+error, which is right for a running cluster but a worse place to learn it than
+`helm install`.
+*/}}
+{{- define "sencai-agent.inventoryInterval" -}}
+{{- $inv := .Values.inventory | default dict -}}
+{{- $raw := 900 -}}
+{{- if hasKey $inv "intervalSeconds" -}}
+{{- $raw = $inv.intervalSeconds -}}
+{{- end -}}
+{{- $s := printf "%v" $raw | trim -}}
+{{- if not (regexMatch "^[0-9]+$" $s) -}}
+{{- fail (printf "inventory.intervalSeconds must be a whole number of seconds between 60 and 86400, got %q" $raw) -}}
+{{- end -}}
+{{- $n := atoi $s -}}
+{{- if or (lt $n 60) (gt $n 86400) -}}
+{{- fail (printf "inventory.intervalSeconds must be between 60 and 86400, got %d" $n) -}}
+{{- end -}}
+{{- $n -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventoryDryRun — inventory.dryRun: "" (off), summary or print.
+*/}}
+{{- define "sencai-agent.inventoryDryRun" -}}
+{{- $inv := .Values.inventory | default dict -}}
+{{- $mode := $inv.dryRun | default "" -}}
+{{- if not (kindIs "string" $mode) -}}
+{{- fail (printf "inventory.dryRun must be \"\", summary or print, got %v" $mode) -}}
+{{- end -}}
+{{- if not (has $mode (list "" "summary" "print")) -}}
+{{- fail (printf "inventory.dryRun must be \"\", summary or print, got %q" $mode) -}}
+{{- end -}}
+{{- $mode -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventorySections — the sections to collect, comma-joined in the
+canonical order (nodes, namespaces, networkPolicies, workloads, ingresses, rbac,
+argo), which is the order the agent sorts, hashes and reports them in. Writing
+them in that order here is what lets the flat manifest and this chart be compared
+as equal strings.
+
+Every sections.* must be a real boolean. With the inventory on, at least one must
+be true. With it off nothing is collected, but the key is still rendered and must
+NEVER be empty: sencai-agent treats SENCAI_INVENTORY_SECTIONS set to the empty
+string as a configuration error, so an off inventory with every section switched
+off falls back to the default list, which an off agent ignores.
+*/}}
+{{- define "sencai-agent.inventorySections" -}}
+{{- $inv := .Values.inventory | default dict -}}
+{{- $sections := $inv.sections | default dict -}}
+{{- $names := list "nodes" "namespaces" "networkPolicies" "workloads" "ingresses" "rbac" "argo" -}}
+{{- $defaults := dict "nodes" true "namespaces" true "networkPolicies" true "workloads" true "ingresses" true "rbac" false "argo" false -}}
+{{- range $key, $_ := $sections -}}
+{{- if not (has $key $names) -}}
+{{- fail (printf "inventory.sections.%s is not a section; the sections are %s" $key (join ", " $names)) -}}
+{{- end -}}
+{{- end -}}
+{{- $out := list -}}
+{{- range $name := $names -}}
+{{- $v := get $defaults $name -}}
+{{- if hasKey $sections $name -}}
+{{- $v = get $sections $name -}}
+{{- end -}}
+{{- if not (kindIs "bool" $v) -}}
+{{- fail (printf "inventory.sections.%s must be true or false (a YAML boolean), got %v" $name $v) -}}
+{{- end -}}
+{{- if $v -}}
+{{- $out = append $out $name -}}
+{{- end -}}
+{{- end -}}
+{{- if eq (len $out) 0 -}}
+{{- if include "sencai-agent.inventoryEnabled" . -}}
+{{- fail "inventory.enabled is true but every inventory.sections.* is false - nothing would be collected. Switch a section on, or set enabled: false" -}}
+{{- end -}}
+{{- $out = list "nodes" "namespaces" "networkPolicies" "workloads" "ingresses" -}}
+{{- end -}}
+{{- join "," $out -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventoryNamespaces — validate one of inventory.namespaces.allow /
+inventory.namespaces.deny and emit it sorted and comma-joined. Takes
+(dict "list" <the value> "where" "<values path, for the error>").
+
+The grammar is the agent's (SENCAI_INVENTORY_NAMESPACES_*): an entry is an exact
+namespace name (a DNS-1123 label, at most 63 characters) or a prefix of lower-case
+alphanumerics and '-', starting with an alphanumeric, followed by ONE final `*`
+(at most 62 characters before the `*`). At most 50 entries, no duplicates. Blank
+entries are skipped, as the agent skips them. A bad entry fails the render rather
+than turning the inventory off on the running agent with a configuration error.
+*/}}
+{{- define "sencai-agent.inventoryNamespaces" -}}
+{{- $raw := .list | default list -}}
+{{- $where := .where -}}
+{{- if not (kindIs "slice" $raw) -}}
+{{- fail (printf "%s must be a YAML list of namespace names, got %v" $where $raw) -}}
+{{- end -}}
+{{- $seen := dict -}}
+{{- $out := list -}}
+{{- range $entry := $raw -}}
+{{- if not (kindIs "string" $entry) -}}
+{{- fail (printf "%s entries must be namespace names or prefixes ending in *, got %v" $where $entry) -}}
+{{- end -}}
+{{- $ns := trim $entry -}}
+{{- if ne $ns "" -}}
+{{- if or (gt (len $ns) 63) (not (regexMatch "^([a-z0-9]([-a-z0-9]*[a-z0-9])?|[a-z0-9][-a-z0-9]*\\*)$" $ns)) -}}
+{{- fail (printf "%s entry %q is not a namespace name or a prefix glob (a DNS-1123 label, or lower-case alphanumerics and '-' followed by a single final *)" $where $ns) -}}
+{{- end -}}
+{{- if hasKey $seen $ns -}}
+{{- fail (printf "%s lists %q more than once" $where $ns) -}}
+{{- end -}}
+{{- $_ := set $seen $ns true -}}
+{{- $out = append $out $ns -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len $out) 50 -}}
+{{- fail (printf "%s lists %d entries; the limit is 50" $where (len $out)) -}}
+{{- end -}}
+{{- sortAlpha $out | join "," -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventoryResources — the container resources: .Values.resources, with
+inventory.resources laid over them while the inventory is on. The plain agent keeps
+its 128Mi; a listing of a big cluster does not fit in that.
+*/}}
+{{- define "sencai-agent.inventoryResources" -}}
+{{- if include "sencai-agent.inventoryEnabled" . -}}
+{{- $inv := .Values.inventory | default dict -}}
+{{- toYaml (mergeOverwrite (deepCopy .Values.resources) ($inv.resources | default dict)) -}}
+{{- else -}}
+{{- toYaml .Values.resources -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventoryExtraRBAC — "true" when the inventory is on AND at least one switched-on section needs a
+read beyond clusterrole.yaml (network policies, ingresses, RBAC), the empty string otherwise. nodes, namespaces
+and workloads need none. The one place that says it: inventory-clusterrole.yaml, its binding and NOTES.txt all
+ask here, so a section cannot get a ClusterRole in one of them and not in another.
+*/}}
+{{- define "sencai-agent.inventoryExtraRBAC" -}}
+{{- if include "sencai-agent.inventoryEnabled" . -}}
+{{- $sections := splitList "," (include "sencai-agent.inventorySections" .) -}}
+{{- if or (has "networkPolicies" $sections) (has "ingresses" $sections) (has "rbac" $sections) -}}true{{- end -}}
+{{- end -}}
+{{- end -}}

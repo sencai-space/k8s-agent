@@ -1,0 +1,40 @@
+---
+# Source: sencai-agent/templates/clusterrole.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ci-sencai-agent
+  labels:
+    app.kubernetes.io/name: sencai-agent
+    app.kubernetes.io/instance: ci
+    app.kubernetes.io/version: 0.1.0
+    app.kubernetes.io/managed-by: Helm
+rules:
+  # Node information — counts, conditions, capacity
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  # Pod counts only — agent never needs a single named pod's full spec (env,
+  # volumes, secret refs), so "get" is intentionally omitted (SEC-259).
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  # Namespace enumeration
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  # Node utilisation for capacity forecasting (2026-10-28): the metrics API
+  # (metrics-server) list of node usage, read-only. Without it, or without
+  # metrics-server, the agent just reports no usage.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["list"]
+  # services/deployments/daemonsets were REMOVED here (2026-08-08) — a
+  # direct grep of sencai-agent's internal/k8s/collector.go confirmed it
+  # calls only Nodes().List(), Pods(NamespaceAll).List(), and
+  # Namespaces().List() (plus Discovery().ServerVersion(), which needs no
+  # RBAC rule at all — see that file's own ServerVersion doc comment).
+  # Nothing anywhere in this agent's source ever reads a Service,
+  # Deployment, or DaemonSet object. These three grants were unused
+  # standing privilege from day one, not a functional change here — see
+  # CHANGELOG.md.

@@ -1,0 +1,13 @@
+# Values used ONLY by CI (scripts/check-inventory.sh, .github/workflows/ci.yml) to render the chart with the cluster
+# inventory switched ON and the two opt-in sections (rbac, argo) on as well, so that the inventory ClusterRole and
+# every render-time check run on every push. The default render (lint-values.yaml) leaves the inventory off and would
+# never reach any of that code.
+#
+# Layered over lint-values.yaml, which supplies the two fields that are required with no safe default.
+#
+# These are placeholders, not credentials - do not use for a real install.
+inventory:
+  enabled: true
+  sections:
+    rbac: true
+    argo: true

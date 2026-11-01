@@ -1,0 +1,49 @@
+{{- /*
+The second ClusterRole of the cluster inventory (cluster-inventory contract §5): ONLY the reads the extra
+sections need, ONLY `list`, and only for the sections that are switched on. nodes, namespaces and workloads need
+nothing beyond clusterrole.yaml (nodes, namespaces and pods are listed there already) and this file does not touch
+that one - with inventory.enabled: false the chart renders exactly what 0.7.2 rendered.
+
+Not granted here, and never needed: get or watch on anything (the agent polls), secrets, configmaps,
+serviceaccounts, replicasets, jobs, deployments, statefulsets, daemonsets, services, any `*`. Listing roles is not
+`escalate` or `bind`: reading RBAC does not give a path to change it.
+
+Rendered only while inventory.enabled AND rbac.create. With rbac.create: false you grant these reads yourself
+(NOTES.txt prints them) and the agent reports the section as forbidden until they exist.
+*/ -}}
+{{- $sections := splitList "," (include "sencai-agent.inventorySections" .) -}}
+{{- if and (include "sencai-agent.inventoryExtraRBAC" .) .Values.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-sencai-agent-inventory
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+rules:
+  {{- if has "networkPolicies" $sections }}
+  # sections.networkPolicies: per-namespace policy count and default-deny detection need the
+  # policies of every namespace, and a cluster-wide list needs a ClusterRole. `list` only: the
+  # agent reads the number of rules, never their contents.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["list"]
+  {{- end }}
+  {{- if has "ingresses" $sections }}
+  # sections.ingresses: hostnames and the NAMES of TLS secrets (the agent never reads a Secret).
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["list"]
+  {{- end }}
+  {{- if has "rbac" $sections }}
+  # sections.rbac (off by default): who holds cluster-admin or another risky role. Roles are
+  # needed too, to resolve what a binding's roleRef grants. Subject names are personal data (a
+  # User can be an e-mail address); they leave the cluster only for risky bindings.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
+    verbs: ["list"]
+  {{- end }}
+  {{- /* ARGO-RULE: VM-303 inserts its block directly below this line */ -}}
+{{- end }}

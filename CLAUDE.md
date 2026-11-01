@@ -186,8 +186,16 @@ bindingy a Argo CD Applications). Smlouva: „cluster inventory“ (M3). Chart a
   přesný název nebo prefix s jednou koncovou `*`, ≤ 50, bez duplicit. Pravidla jsou kopie — měnit jen společně.
   **`SENCAI_INVENTORY_SECTIONS` se nikdy nevyrenderuje prázdné** (agent bere set-ale-prázdné jako chybu konfigurace);
   při vypnutém inventáři se všemi sekcemi vypnutými spadne na výchozí seznam.
-- **Paměť:** při zapnutí se `inventory.resources` (limit 256Mi) přeloží přes `resources` a přidá `GOMEMLIMIT` (před `extraEnv`,
-  takže ho uživatel přebije). Flat manifest nechává 128Mi, dokud je operátor neupraví (poznámka v hlavičce).
+- **Paměť:** při zapnutí se `inventory.resources` (limit 256Mi) přeloží přes `resources` (i přes větší hodnotu, kterou uživatel
+  nastavil v `resources`) a přidá `GOMEMLIMIT` (před `extraEnv`, takže ho uživatel přebije). Flat manifest nechává 128Mi, dokud
+  je operátor neupraví (poznámka v hlavičce).
+- ⚠️ **`helm upgrade --reuse-values` z chartu před 0.8.0:** `--reuse-values` nahradí `values.yaml` nového chartu hodnotami
+  starého releasu, takže tam blok `inventory` vůbec není (a po `--reuse-values --set inventory.enabled=true` je to jen
+  `{enabled: true}`). Šablony proto čtou `.Values.inventory` přes `default dict` a výchozí hodnoty 256Mi/96Mi/`200MiB` jsou
+  **zabudované v helperech** (`sencai-agent.inventoryResources`, `sencai-agent.inventoryGoMemLimit`), ne jen ve `values.yaml`.
+  Nový přímý přístup `.Values.inventory.x` bez `default dict` je regrese: chyba renderu na starém releasu, nebo `GOMEMLIMIT` nad
+  128Mi limitem (soft limit nad hard limitem = OOM kill). Hlídá to sekce 3b v `scripts/check-inventory.sh` (kopie chartu bez bloku
+  `inventory` ve `values.yaml`, protože `--set` z nich blok odebrat a znovu částečně nastavit neumí).
 - **Flat manifest:** ConfigMap má šest klíčů se stejnými off hodnotami, `manifest/sencai-agent-inventory-rbac.yaml` je
   volitelný (`kubectl apply`), `rbac` (a `argo`) blok je v něm ZAKOMENTOVANÝ mezi značkami `>>> OPT-IN` / `<<< OPT-IN`
   — neapplikovaný soubor nic nedává, aplikovaný dává jen výchozí sekce.

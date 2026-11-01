@@ -69,6 +69,18 @@ jobs:
           must_fail --set-string secretInjection.enabled=true
           must_fail --set secretInjection.admissionPolicy.mode=required
 
+      - name: Cluster inventory - render gate and chart/manifest parity
+        # The inventory is OFF by default, so none of its templates or checks would run in the steps above. This
+        # renders it on (ci/inventory-values.yaml) and asserts what scripts/check-inventory.sh documents:
+        #   - the default render's ClusterRole is byte-identical to the one chart 0.7.2 rendered
+        #     (ci/golden/clusterrole-0.7.2.yaml) and no inventory role or binding exists by default;
+        #   - the inventory role holds `list` and nothing else, only for the sections that are on, and is not
+        #     rendered with rbac.create=false;
+        #   - the refusals still refuse (string `enabled`, interval 30, bad dryRun, bad namespace entries, no section);
+        #   - the Helm ConfigMap and ClusterRoles say the same as the flat manifest (manifest/).
+        # `helm template` exiting 0 would hide a guard that stopped failing, hence the explicit must_fail checks.
+        run: scripts/check-inventory.sh
+
       - name: Validate manifests
         run: |
           kubectl version --client=true 2>/dev/null || true

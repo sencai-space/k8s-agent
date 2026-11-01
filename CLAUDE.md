@@ -171,6 +171,7 @@ bindingy a Argo CD Applications). Smlouva: „cluster inventory“ (M3). Chart a
 | `networking.k8s.io` `networkpolicies` | `list` | počet politik a default-deny každého namespace potřebuje politiky všech namespaců; clusterový list = ClusterRole. Agent čte jen DÉLKU `ingress`/`egress`, ne pravidla | `sections.networkPolicies` |
 | `networking.k8s.io` `ingresses` | `list` | hostnames a JMÉNA TLS secretů (Secret se nečte) | `sections.ingresses` |
 | `rbac.authorization.k8s.io` `clusterroles`, `clusterrolebindings`, `roles`, `rolebindings` | `list` | kdo drží cluster-admin a podobné; role jsou potřeba, aby šlo rozřešit `roleRef` bindingu. Čtení RBAC není `escalate`/`bind` | `sections.rbac` (**výchozí vypnuto**: jména subjektů jsou osobní údaje) |
+| `argoproj.io` `applications` | `list` | sync stav, health a revize Argo CD Applications pro ověření „oprava je nasazená“ (VM-303) | `sections.argo` (**výchozí vypnuto**) |
 
 - **Hranice už NENÍ „pods nemá get“.** Tvrzení SEC-259 „agent čte jen počty, takže pods nemá `get`“ platilo, dokud agent
   počítal; `list` ale vrací CELÉ objekty Podu včetně hodnot `env`, `args`, volumes a anotací. Skutečná hranice je tahle:
@@ -195,8 +196,15 @@ bindingy a Argo CD Applications). Smlouva: „cluster inventory“ (M3). Chart a
   inventářová role ve výchozím renderu, role = jen `list`, žádná role při `rbac.create=false`, šest klíčů shodných s flat
   manifestem, pravidla role shodná s flat souborem (výchozí sekce aktivní, opt-in po odkomentování), a `must_fail` případy.
   ⚠️ `helm lint` na chybách renderu neselhává, bránou je tenhle skript.
-- `ci/inventory-values.yaml` je jen pro CI (rbac + argo zapnuto). Vkládací bod pro Argo pravidlo je řádek `ARGO-RULE` v
-  `inventory-clusterrole.yaml` a helper `sencai-agent.inventoryExtraRBAC`.
+- `ci/inventory-values.yaml` je jen pro CI (rbac + argo zapnuto).
+- **Argo CD (VM-303, 2026-11-01):** pravidlo `argoproj.io` `applications` `list` se vyrenderuje jen se `sections.argo` (pod řádkem
+  `ARGO-RULE` v `inventory-clusterrole.yaml`; helper `sencai-agent.inventoryExtraRBAC` ho počítá mezi sekce, které roli potřebují, takže
+  samotné `argo` roli vyrobí s tímhle jediným pravidlem). Ve flat souboru je blok zakomentovaný (`>>> OPT-IN argo`). Agent CRD, která
+  neexistuje, hlásí `not_installed` (404 = úplná odpověď bez záznamů), ne chybu; chybějící oprávnění je `forbidden`. **Co z Application
+  neodchází:** `spec.source.helm` (values, valuesObject, parameters), kustomize, plugin env, directory/jsonnet, anotace, `status.resources`,
+  `operationState` a vše z dalších zdrojů než prvního — agent to nedekóduje (`TestArgoNeverDecodesHelmValues`); z URL repozitáře se
+  odstraní scheme, přihlašovací údaje, query a fragment (`git.example/x.git`) a když agent neumí poznat, kde končí userinfo (heslo se
+  syrovým `/`, `?`, `#`), repozitář vůbec nehlásí. Destinační namespace vyloučený filtrem se hlásí jako `excluded`.
 
 ## `imagePullPolicy: Always` — u pohyblivého tagu není volitelná (nález z 2026-08-09)
 

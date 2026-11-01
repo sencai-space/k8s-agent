@@ -248,12 +248,12 @@ helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
 | `inventory.enabled` | `false` | master switch (a real boolean; the string `"true"` is refused) |
 | `inventory.intervalSeconds` | `900` | 60..86400; an unchanged cluster costs one small request per interval |
 | `inventory.dryRun` | `""` | `summary` or `print`: log the counts, or every chunk exactly as it would be sent, and send **nothing** |
-| `inventory.namespaces.allow` / `.deny` | `[]` | exact names or a prefix ending in one `*` (`team-*`), at most 50 each; empty allow = every namespace; deny wins. A namespace you exclude is never sent, and an allow list of exact names is read namespace by namespace |
+| `inventory.namespaces.allow` / `.deny` | `[]` | exact names or a prefix ending in one `*` (`team-*`), at most 50 each; empty allow = every namespace; deny wins. A namespace you exclude is never sent, with one exception: the names of cluster-scoped objects (ClusterRole, ClusterRoleBinding and `roleRef` names) are sent as they are, also when they contain an excluded namespace's name; only RBAC subjects are masked. An allow list of exact names is read namespace by namespace |
 | `inventory.sections.nodes` / `namespaces` / `workloads` | `true` | need no new permission |
 | `inventory.sections.networkPolicies` / `ingresses` | `true` | need `list` on `networking.k8s.io` `networkpolicies` / `ingresses` |
 | `inventory.sections.rbac` | **`false`** | `list` on `rbac.authorization.k8s.io` `clusterroles`, `clusterrolebindings`, `roles`, `rolebindings`. Off by default: subject names in bindings are personal data (a `User` can be an e-mail address) |
 | `inventory.sections.argo` | **`false`** | `list` on `argoproj.io` `applications`: sync status, health, revision, project and the repository (host and path only: scheme, credentials, query and fragment are stripped). Helm values, kustomize and plugin settings of an Application are never read. A cluster without Argo CD reports `not_installed`, not an error |
-| `inventory.resources`, `inventory.goMemLimit` | 256Mi / 200MiB | applied over `resources` and as `GOMEMLIMIT` only while enabled; the plain agent keeps 128Mi |
+| `inventory.resources`, `inventory.goMemLimit` | 256Mi / 200MiB | applied over `resources` (also over a larger value you set there) and as `GOMEMLIMIT` only while enabled; the plain agent keeps 128Mi. The defaults are built into the templates, so a release upgraded with `--reuse-values` (no `inventory` block) gets them as well |
 
 ### What leaves the cluster, and what does not
 
@@ -262,7 +262,7 @@ have no field for anything outside this list, so it is never retained, sent or l
 
 * **sent:** node name, OS/kernel/kubelet/runtime versions, architecture, Ready, provider id, the first internal IP; namespace names and their Pod Security Admission levels; per namespace the NUMBER of NetworkPolicies and whether one denies all ingress/egress; per workload (namespace, kind, name) the replica count, host-network/PID flags, service account, and per container the image, the image id and digest, pull policy, `privileged`, `runAsNonRoot`, `readOnlyRootFilesystem`, added capabilities and whether CPU/memory requests are set; per Ingress the hostnames and the NAMES of its TLS secrets; for risky RBAC bindings the binding, role and subject names and a handful of risk tags; per Argo CD Application (opt-in) its name, project, sync/health status, revision, target revision, the repository without credentials, path and destination namespace.
 * **never sent, never decoded:** environment variables and their sources, arguments, commands, volumes and mounts, image pull secrets, annotations (a `kubectl apply` annotation holds a whole copy of the applied manifest), other labels, pod/host IPs, ports, probes, limits, rule contents of a NetworkPolicy (CIDRs, ports, selectors), Ingress paths, backends and annotations, the values of a role's `resourceNames`, Argo `helm.values`, kustomize and plugin settings, and the resources and operation state of an Application.
-* **No Secret is ever listed or read.** The inventory has no permission for them and no code path to them.
+* **The inventory never lists or reads a Secret.** It has no permission for them and no code path to them (Secret Injection, if you enable it, is a separate feature with its own namespace-scoped Roles).
 
 ### Permissions
 

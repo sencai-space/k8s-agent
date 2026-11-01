@@ -68,7 +68,7 @@
 #      workloads (with the images and digests that run), ingresses and, if you choose,
 #      RBAC bindings and Argo CD Applications. Read-only, and an allowlisted projection:
 #      no environment values, arguments, volumes, secret references or annotations
-#      leave the cluster, and no Secret is ever listed or read. To see exactly what
+#      leave the cluster, and the inventory never lists or reads a Secret. To see exactly what
 #      would be sent first, set SENCAI_INVENTORY_DRY_RUN to "print" (logs every chunk,
 #      sends nothing) and read the agent's log.
 #        - in the ConfigMap below set SENCAI_INVENTORY_ENABLED: "true"; the other

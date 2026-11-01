@@ -113,7 +113,7 @@ secretInjection:
 # Enabling is the consent act. The agent is read-only (it has no write verb for this) and
 # sends an allowlisted projection, never the objects: no environment values, no arguments,
 # no volumes or secret references, no annotations (they can hold a copy of the whole applied
-# manifest), no Secret is ever listed or read; Ingress TLS secret NAMES only; RBAC roles are
+# manifest), the inventory never lists or reads a Secret; Ingress TLS secret NAMES only; RBAC roles are
 # reduced to risk tags. `dryRun: print` logs exactly what would be sent and sends nothing.
 #
 # RBAC: nodes, namespaces and workloads need nothing beyond the ClusterRole above. The other
@@ -156,7 +156,10 @@ inventory:
                             # (a User subject can be an e-mail address) are personal data
     argo: false             # argoproj.io applications: list (optional; a cluster without Argo CD reports not_installed)
   # Applied over `resources` above ONLY while inventory.enabled: listing a big cluster and
-  # projecting it needs more than the 128Mi the plain agent gets.
+  # projecting it needs more than the 128Mi the plain agent gets. It also overrides a LARGER
+  # value you set in `resources` (set inventory.resources itself to change what the inventory
+  # runs with). The 256Mi/96Mi/200MiB defaults are built into the templates as well, so a release
+  # upgraded with --reuse-values (which has no inventory block) gets them too.
   resources:
     limits:
       cpu: 200m

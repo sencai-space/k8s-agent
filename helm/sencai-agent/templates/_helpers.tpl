@@ -344,17 +344,33 @@ than turning the inventory off on the running agent with a configuration error.
 {{- end -}}
 
 {{/*
-sencai-agent.inventoryResources — the container resources: .Values.resources, with
-inventory.resources laid over them while the inventory is on. The plain agent keeps
-its 128Mi; a listing of a big cluster does not fit in that.
+sencai-agent.inventoryResources — the container resources: .Values.resources, with the
+inventory defaults (256Mi/96Mi) and then inventory.resources laid over them while the
+inventory is on. The plain agent keeps its 128Mi; a listing of a big cluster does not fit
+in that. The defaults live HERE, not only in values.yaml: `helm upgrade --reuse-values`
+replaces the chart's values.yaml with the old release's values, so a release installed
+before chart 0.8.0 has no inventory block, and `--reuse-values --set inventory.enabled=true`
+leaves inventory as just {enabled: true}. Without the defaults here such a release would get
+GOMEMLIMIT=200MiB on a container that kept its 128Mi limit - a soft limit above the hard one,
+which is an OOM kill rather than a garbage collection.
 */}}
 {{- define "sencai-agent.inventoryResources" -}}
 {{- if include "sencai-agent.inventoryEnabled" . -}}
 {{- $inv := .Values.inventory | default dict -}}
-{{- toYaml (mergeOverwrite (deepCopy .Values.resources) ($inv.resources | default dict)) -}}
+{{- $defaults := dict "limits" (dict "cpu" "200m" "memory" "256Mi") "requests" (dict "cpu" "50m" "memory" "96Mi") -}}
+{{- toYaml (mergeOverwrite (deepCopy .Values.resources) $defaults (deepCopy ($inv.resources | default dict))) -}}
 {{- else -}}
 {{- toYaml .Values.resources -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+sencai-agent.inventoryGoMemLimit — GOMEMLIMIT while the inventory is on: inventory.goMemLimit,
+200MiB when it is absent (see inventoryResources for why the default is not left to values.yaml).
+*/}}
+{{- define "sencai-agent.inventoryGoMemLimit" -}}
+{{- $inv := .Values.inventory | default dict -}}
+{{- $inv.goMemLimit | default "200MiB" -}}
 {{- end -}}
 
 {{/*

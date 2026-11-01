@@ -1,6 +1,6 @@
 {{- $secretInjectionNamespaces := include "sencai-agent.secretInjectionNamespaces" . -}}
 {{- $inventoryEnabled := include "sencai-agent.inventoryEnabled" . -}}
-{{- $inventoryNamespaces := .Values.inventory.namespaces | default dict -}}
+{{- $inventoryNamespaces := (.Values.inventory | default dict).namespaces | default dict -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:

@@ -9,13 +9,19 @@ For a production cluster pin the image by content:
 or, less strict, to a per-commit tag such as prod-<commit sha>. No semver tag is
 published for this image yet. See the "Pinning the image" section of the README.
 {{- end }}
+{{- if .Release.IsUpgrade }}
+
+Upgrading from a chart before 0.8.0 restarts the agent pod once: the ConfigMap gained the SENCAI_INVENTORY_*
+keys, so its checksum/config annotation on the pod template changes. The agent re-uses its stored identity.
+{{- end }}
 {{- if include "sencai-agent.inventoryEnabled" . }}
+{{- $inventoryNamespaces := (.Values.inventory | default dict).namespaces | default dict }}
 
 CLUSTER INVENTORY is ON (inventory.enabled). Every {{ include "sencai-agent.inventoryInterval" . }} s the agent reports to the platform:
   sections   {{ include "sencai-agent.inventorySections" . }}
-  namespaces allow [{{ include "sencai-agent.inventoryNamespaces" (dict "list" .Values.inventory.namespaces.allow "where" "inventory.namespaces.allow") }}]  deny [{{ include "sencai-agent.inventoryNamespaces" (dict "list" .Values.inventory.namespaces.deny "where" "inventory.namespaces.deny") }}]  (empty allow = every namespace; deny wins)
+  namespaces allow [{{ include "sencai-agent.inventoryNamespaces" (dict "list" $inventoryNamespaces.allow "where" "inventory.namespaces.allow") }}]  deny [{{ include "sencai-agent.inventoryNamespaces" (dict "list" $inventoryNamespaces.deny "where" "inventory.namespaces.deny") }}]  (empty allow = every namespace; deny wins)
 It is read-only and sends an allowlisted projection: no environment values, arguments, volumes, secret
-references or annotations, and no Secret is ever listed or read (an Ingress TLS entry only names one).
+references or annotations, and the inventory never lists or reads a Secret (an Ingress TLS entry only names one).
 {{- if eq (include "sencai-agent.inventoryDryRun" .) "print" }}
 dryRun is "print": every chunk is LOGGED exactly as it would be sent, and nothing is sent. Read it with
   kubectl -n {{ .Values.sencai.namespace | default "sencai-system" }} logs deploy/{{ .Release.Name }}-sencai-agent
@@ -24,7 +30,11 @@ dryRun is "summary": counts are logged and nothing is sent.
 {{- else }}
 To see exactly what would be sent before anything leaves the cluster, set inventory.dryRun=print and read the agent's log.
 {{- end }}
-{{- if not (has "rbac" (splitList "," (include "sencai-agent.inventorySections" .))) }}
+{{- if has "rbac" (splitList "," (include "sencai-agent.inventorySections" .)) }}
+RBAC bindings ARE collected (inventory.sections.rbac): the subject names of the risky bindings are sent, and a User
+subject can be an e-mail address, which is personal data. Subjects in an excluded namespace are masked, but the names
+of ClusterRoles, ClusterRoleBindings and roleRefs are sent as they are, also when they contain an excluded namespace's name.
+{{- else }}
 RBAC bindings are NOT collected (inventory.sections.rbac is off).
 {{- end }}
 {{- if not (has "argo" (splitList "," (include "sencai-agent.inventorySections" .))) }}
@@ -51,6 +61,7 @@ rbac.create is false, so YOU must grant the extra reads - verb `list` and nothin
 {{- end }}
 {{- end }}
 {{- end }}
-Memory: the agent runs with inventory.resources over resources (limit {{ .Values.inventory.resources.limits.memory }}) and GOMEMLIMIT={{ .Values.inventory.goMemLimit }}.
-The first upgrade to this chart version restarts the agent pod once (its ConfigMap changed).
+{{- $resources := include "sencai-agent.inventoryResources" . | fromYaml }}
+{{- $limits := $resources.limits | default dict }}
+Memory: while the inventory is on, inventory.resources is laid over resources (also over a larger value you set there); the container limit is {{ $limits.memory }} and GOMEMLIMIT={{ include "sencai-agent.inventoryGoMemLimit" . }}.
 {{- end }}

@@ -17,7 +17,8 @@ chart=./helm/sencai-agent
 base="-f $chart/ci/lint-values.yaml"
 inv="$base -f $chart/ci/inventory-values.yaml"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+legacy=""
+trap 'rm -rf "$tmp" "$legacy"' EXIT
 
 python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user pyyaml
 
@@ -121,6 +122,56 @@ must_fail $base --set inventory.enabled=true \
 many=""
 for i in $(seq 1 51); do many="$many --set inventory.namespaces.deny[$((i - 1))]=ns$i"; done
 must_fail $base --set inventory.enabled=true $many
+
+# --- 3b. A release installed before chart 0.8.0 and upgraded with --reuse-values --------------------------------------------
+# `helm upgrade --reuse-values` replaces the new chart's values.yaml with the OLD release's values, so such a release has no
+# `inventory` key at all, and `--reuse-values --set inventory.enabled=true` leaves it as just {enabled: true}. Both must
+# render, with the same "off" defaults and with sane, consistent memory limits (a GOMEMLIMIT above the container limit is
+# an OOM kill, not a garbage collection).
+mem_limit() { grep -A3 'limits:' "$1" | grep 'memory:' | head -1 | sed 's/.*memory: *//'; }
+render $base --set inventory=null > "$tmp/reuse-off.yaml" 2> "$tmp/err" || { cat "$tmp/err"; fail "no inventory key (an old release upgraded with --reuse-values) does not render"; }
+diff -u "$tmp/default.yaml" "$tmp/reuse-off.yaml" || fail "no inventory key renders differently from the default off values"
+grep -q 'SENCAI_INVENTORY_ENABLED: "false"' "$tmp/reuse-off.yaml" || fail "no inventory key: SENCAI_INVENTORY_ENABLED is not \"false\""
+if grep -q 'SENCAI_INVENTORY_SECTIONS: ""' "$tmp/reuse-off.yaml"; then fail "no inventory key: SENCAI_INVENTORY_SECTIONS is empty"; fi
+if grep -q 'GOMEMLIMIT' "$tmp/reuse-off.yaml"; then fail "no inventory key: GOMEMLIMIT is set"; fi
+[ "$(mem_limit "$tmp/reuse-off.yaml")" = "128Mi" ] || fail "no inventory key: the container memory limit is not 128Mi"
+
+legacy=$(mktemp -d "$PWD/.legacy-chart.XXXXXX") # inside the repository: HELM may be a container that sees only this directory
+cp -r "$chart" "$legacy/sencai-agent"
+python3 - "$legacy/sencai-agent/values.yaml" <<'PY'
+import re, sys
+path = sys.argv[1]
+out, skip = [], False
+for line in open(path, encoding="utf-8").read().split("\n"):
+    if re.match(r"^inventory:", line):
+        skip = True
+        continue
+    if skip and re.match(r"^\S", line):
+        skip = False
+    if not skip:
+        out.append(line)
+open(path, "w", encoding="utf-8").write("\n".join(out))
+PY
+if grep -q '^inventory' "$legacy/sencai-agent/values.yaml"; then fail "could not strip the inventory block from the scratch copy of values.yaml"; fi
+lchart="./${legacy#"$PWD"/}/sencai-agent"
+$HELM template ci "$lchart" -f $chart/ci/lint-values.yaml > "$tmp/legacy-off.yaml" 2> "$tmp/err" || { cat "$tmp/err"; fail "a values.yaml without an inventory block does not render"; }
+grep -q 'SENCAI_INVENTORY_ENABLED: "false"' "$tmp/legacy-off.yaml" || fail "values without an inventory block: SENCAI_INVENTORY_ENABLED is not \"false\""
+# the natural way to turn it on: --reuse-values --set inventory.enabled=true; inventory is then only {enabled: true}
+$HELM template ci "$lchart" -f $chart/ci/lint-values.yaml --set inventory.enabled=true > "$tmp/legacy-on.yaml" 2> "$tmp/err" \
+  || { cat "$tmp/err"; fail "inventory.enabled=true on top of values without an inventory block does not render"; }
+grep -q 'SENCAI_INVENTORY_ENABLED: "true"' "$tmp/legacy-on.yaml" || fail "values without an inventory block, enabled: SENCAI_INVENTORY_ENABLED is not \"true\""
+grep -q 'SENCAI_INVENTORY_SECTIONS: "nodes,namespaces,networkPolicies,workloads,ingresses"' "$tmp/legacy-on.yaml" \
+  || fail "values without an inventory block, enabled: the default sections are not nodes,namespaces,networkPolicies,workloads,ingresses"
+grep -q 'name: GOMEMLIMIT' "$tmp/legacy-on.yaml" || fail "values without an inventory block, enabled: GOMEMLIMIT is not set"
+grep -A1 'name: GOMEMLIMIT' "$tmp/legacy-on.yaml" | grep -q 'value: "200MiB"' || fail "values without an inventory block, enabled: GOMEMLIMIT is not 200MiB"
+[ "$(mem_limit "$tmp/legacy-on.yaml")" = "256Mi" ] || fail "values without an inventory block, enabled: the container memory limit is not 256Mi (GOMEMLIMIT 200MiB above a smaller limit is an OOM kill)"
+grep -A3 'requests:' "$tmp/legacy-on.yaml" | grep -q 'memory: 96Mi' || fail "values without an inventory block, enabled: the memory request is not 96Mi"
+grep -q 'name: ci-sencai-agent-inventory' "$tmp/legacy-on.yaml" || fail "values without an inventory block, enabled: no inventory ClusterRole"
+# a value the operator does set still wins over the built-in default
+$HELM template ci "$lchart" -f $chart/ci/lint-values.yaml --set inventory.enabled=true --set inventory.resources.limits.memory=512Mi --set inventory.goMemLimit=400MiB > "$tmp/legacy-custom.yaml" 2> "$tmp/err" \
+  || { cat "$tmp/err"; fail "a partial inventory block with its own resources does not render"; }
+[ "$(mem_limit "$tmp/legacy-custom.yaml")" = "512Mi" ] || fail "inventory.resources.limits.memory=512Mi was not applied"
+grep -A1 'name: GOMEMLIMIT' "$tmp/legacy-custom.yaml" | grep -q 'value: "400MiB"' || fail "inventory.goMemLimit=400MiB was not applied"
 
 # --- 4. The flat manifest says the same as the chart -----------------------------------------------------------------------
 render $inv --set inventory.sections.rbac=false --set inventory.sections.argo=false > "$tmp/on-default-sections.yaml"

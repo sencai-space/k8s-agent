@@ -92,7 +92,7 @@ spec:
             # little under the container limit makes the Go runtime collect garbage before
             # the container is OOM-killed. Placed before extraEnv, so one there wins.
             - name: GOMEMLIMIT
-              value: {{ .Values.inventory.goMemLimit | default "200MiB" | quote }}
+              value: {{ include "sencai-agent.inventoryGoMemLimit" . | quote }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}

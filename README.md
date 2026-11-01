@@ -104,7 +104,9 @@ Registration is `POST /api/v1/k8s-agents/register` (token in the body, no auth h
 ## RBAC
 
 Two objects always, deliberately different in scope — plus, only when you opt
-in to Secret Injection, a Role per opted-in namespace and an admission policy.
+in to Secret Injection, a Role per opted-in namespace and an admission policy,
+and, only when you opt in to the cluster inventory, a second ClusterRole that
+holds `list` and nothing else (see "Cluster inventory" below).
 
 ### ClusterRole — read-only cluster state
 
@@ -114,9 +116,13 @@ in to Secret Injection, a Role per opted-in namespace and an admission policy.
 | pods | core (`""`) | list, watch |
 | namespaces | core (`""`) | get, list, watch |
 
-No write permissions on any of these. `pods` intentionally omits `get` — the
-agent only reports counts and never needs to fetch a single named object's
-full spec (env vars, volumes, secret references). (SEC-259)
+No write permissions on any of these. `pods` intentionally omits `get` (SEC-259), but
+read what that does and does not buy: `list` returns the FULL Pod objects, env values,
+arguments, volumes and annotations included, so omitting `get` does not by itself keep any of
+that away from the agent process. What keeps it from leaving the cluster is the agent's code:
+the cluster inventory (below) decodes every response into structs that have no field for
+env, args, volumes or annotations, and a canary test proves it. The heartbeat-only agent
+never uses more than the counts. The honest limit is in "Cluster inventory".
 
 The Kubernetes version comes from `Discovery().ServerVersion()` (the
 `/version` endpoint), which needs no RBAC rule at all — it is bound to
@@ -216,6 +222,71 @@ only with `--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPol
 Without Helm: header step 3d of `manifest/sencai-agent-deployment.yaml`,
 `manifest/sencai-agent-secret-injection-rbac.yaml` (once per namespace) and
 `manifest/sencai-agent-secret-injection-admission.yaml` (once, 1.30+).
+
+## Cluster inventory (optional, off by default)
+
+With `inventory.enabled: true` the agent reports WHAT runs in the cluster, not only how many
+objects there are: nodes, namespaces, network policies, pods aggregated to workloads with the
+images and digests that actually run, ingresses and, if you choose, RBAC bindings and Argo CD
+Applications. The platform uses it to tell which image versions are deployed and to point at
+configuration problems (a namespace without a NetworkPolicy, a binding to `cluster-admin`, a
+privileged pod, an Ingress host without TLS). Chart 0.8.0.
+
+**Off means off.** With the default values the chart renders what 0.7.2 rendered, plus six
+`SENCAI_INVENTORY_*` ConfigMap keys that say "off": nothing new is read and no new permission is
+granted. (The first `helm upgrade` to 0.8.0 restarts the agent pod once, because the ConfigMap
+changed.) Enabling it is your decision, and it is read-only: the agent has no write verb for it.
+
+```bash
+helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
+  --set sencai.registrationToken=<token> --set sencai.clusterName=<name> \
+  --set inventory.enabled=true
+```
+
+| Value | Default | Meaning |
+|---|---|---|
+| `inventory.enabled` | `false` | master switch (a real boolean; the string `"true"` is refused) |
+| `inventory.intervalSeconds` | `900` | 60..86400; an unchanged cluster costs one small request per interval |
+| `inventory.dryRun` | `""` | `summary` or `print`: log the counts, or every chunk exactly as it would be sent, and send **nothing** |
+| `inventory.namespaces.allow` / `.deny` | `[]` | exact names or a prefix ending in one `*` (`team-*`), at most 50 each; empty allow = every namespace; deny wins. A namespace you exclude is never sent, and an allow list of exact names is read namespace by namespace |
+| `inventory.sections.nodes` / `namespaces` / `workloads` | `true` | need no new permission |
+| `inventory.sections.networkPolicies` / `ingresses` | `true` | need `list` on `networking.k8s.io` `networkpolicies` / `ingresses` |
+| `inventory.sections.rbac` | **`false`** | `list` on `rbac.authorization.k8s.io` `clusterroles`, `clusterrolebindings`, `roles`, `rolebindings`. Off by default: subject names in bindings are personal data (a `User` can be an e-mail address) |
+| `inventory.sections.argo` | **`false`** | `list` on `argoproj.io` `applications`; a cluster without Argo CD reports `not_installed` |
+| `inventory.resources`, `inventory.goMemLimit` | 256Mi / 200MiB | applied over `resources` and as `GOMEMLIMIT` only while enabled; the plain agent keeps 128Mi |
+
+### What leaves the cluster, and what does not
+
+Names and structure, never material. The agent decodes each API response into structs that
+have no field for anything outside this list, so it is never retained, sent or logged:
+
+* **sent:** node name, OS/kernel/kubelet/runtime versions, architecture, Ready, provider id, the first internal IP; namespace names and their Pod Security Admission levels; per namespace the NUMBER of NetworkPolicies and whether one denies all ingress/egress; per workload (namespace, kind, name) the replica count, host-network/PID flags, service account, and per container the image, the image id and digest, pull policy, `privileged`, `runAsNonRoot`, `readOnlyRootFilesystem`, added capabilities and whether CPU/memory requests are set; per Ingress the hostnames and the NAMES of its TLS secrets; for risky RBAC bindings the binding, role and subject names and a handful of risk tags.
+* **never sent, never decoded:** environment variables and their sources, arguments, commands, volumes and mounts, image pull secrets, annotations (a `kubectl apply` annotation holds a whole copy of the applied manifest), other labels, pod/host IPs, ports, probes, limits, rule contents of a NetworkPolicy (CIDRs, ports, selectors), Ingress paths, backends and annotations, the values of a role's `resourceNames`, Argo `helm.values`.
+* **No Secret is ever listed or read.** The inventory has no permission for them and no code path to them.
+
+### Permissions
+
+`inventory.enabled` plus `rbac.create` renders a second ClusterRole,
+`<release>-sencai-agent-inventory`, with its binding to the agent's ServiceAccount. Every rule is
+`list`; there is no `get`, no `watch`, no `secrets`, `configmaps` or `serviceaccounts`, no `*`.
+A rule exists only for a section that is switched on, and the role is not rendered at all when
+only nodes, namespaces and workloads are on. The existing ClusterRole is not touched (CI diffs
+it against what 0.7.2 rendered). Listing roles does not give the agent a path to change them:
+reading RBAC is not `escalate` or `bind`.
+
+With `rbac.create: false` you grant those reads yourself (`NOTES.txt` prints them) and the
+platform shows a section whose permission is missing as **forbidden**, never as clean. Without
+Helm: apply `manifest/sencai-agent-inventory-rbac.yaml` (its `rbac` block is commented out until
+you want it) and set the `SENCAI_INVENTORY_*` keys of the ConfigMap, header step 3e of
+`manifest/sencai-agent-deployment.yaml`.
+
+### Honest limit
+
+A response page passes through the agent's memory before it is projected, so an attacker who
+controls the agent image would see what the API server returns to it, env values of listed pods
+included. The guarantee is about what the agent decodes, keeps, sends and logs, not about the
+bytes that ever crossed its memory. Pin the image by digest (`image.digest`, "Pinning the image"
+below) and read what is sent with `inventory.dryRun=print` before you let it go.
 
 ## Identity persistence
 
@@ -530,6 +601,7 @@ The Helm chart (`helm/sencai-agent/`) and the flat manifest (`manifest/sencai-ag
 - **Security context / seccomp / capabilities** — update `templates/deployment.yaml` **and** the flat manifest's pod spec.
 - **NetworkPolicy** — both artifacts now ship one (the flat manifest gained its equivalent on 2026-08-09). The chart derives the platform-API port from `sencai.apiUrl`; the flat manifest hardcodes it, so any change to the allowed ports must be made in both, and the flat manifest's header must keep telling operators to match it to their own `SENCAI_API_URL`.
 - **Probes / health** — update `templates/deployment.yaml` **and** the flat manifest's container spec, and keep `SENCAI_HEALTH_ADDR` in both ConfigMaps pointing at the same port the probes target.
+- **Cluster inventory** — the ConfigMap keys `SENCAI_INVENTORY_*` in `templates/configmap.yaml` **and** the flat manifest's ConfigMap (same off defaults), the ClusterRole in `templates/inventory-clusterrole.yaml` **and** `manifest/sencai-agent-inventory-rbac.yaml` (the flat file ships the opt-in `rbac` block commented out between `>>> OPT-IN` / `<<< OPT-IN` markers). `scripts/check-inventory.sh` (CI step "Cluster inventory") fails on any drift, and also on a changed default ClusterRole (`helm/sencai-agent/ci/golden/clusterrole-0.7.2.yaml`). The validation in `templates/_helpers.tpl` mirrors `sencai-agent`'s `parseInventoryConfig`.
 - **Secret Injection** — the per-namespace Role lives in `templates/secretinjection-rbac.yaml` **and** `manifest/sencai-agent-secret-injection-rbac.yaml`; the admission policy in `templates/secretinjection-admissionpolicy.yaml` **and** `manifest/sencai-agent-secret-injection-admission.yaml`. Two more things live outside this repo and must move with them: the validation rules in `templates/_helpers.tpl` mirror `sencai-agent`'s `parseSecretInjectionConfig`, and the label/annotation names in the policy are `sencai-agent`'s ownership contract (`internal/k8s/secretinject.go`, marked "do not rename").
 
 Bump `helm/sencai-agent/Chart.yaml` `version` (chart packaging version) on every user-facing chart change, and `appVersion` when it tracks a new `sencai-agent` release. Record all changes under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog format), per monorepo convention.

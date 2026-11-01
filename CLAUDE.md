@@ -146,6 +146,58 @@ tiše ignoroval. Agent se zapnutou funkcí hlásil každý namespace jako
 
 ---
 
+## Cluster inventory — volitelná druhá ClusterRole (chart 0.8.0, VM-302, 2026-11-01)
+
+`sencai-agent` (`cmd/k8sagent`, `internal/k8s/inventory*.go`) umí s `SENCAI_INVENTORY_ENABLED=true` hlásit, CO v clusteru
+běží (uzly, namespacy, network policies, pody agregované na workloady s image a digestem, ingressy, volitelně RBAC
+bindingy a Argo CD Applications). Smlouva: „cluster inventory“ (M3). Chart a flat manifest k tomu mají jen **opt-in** blok.
+
+- **Výchozí vypnuto, výchozí render = 0.7.2.** `inventory.enabled: false` vyrenderuje totéž co 0.7.2 plus šest klíčů
+  `SENCAI_INVENTORY_*` v ConfigMapě (a nový `checksum/config`, takže **první `helm upgrade` na 0.8.0 jednou restartuje
+  pod**). Existující `clusterrole.yaml` se nemění ani o bajt: `helm/sencai-agent/ci/golden/clusterrole-0.7.2.yaml` je
+  jeho vyrenderovaná podoba z 0.7.2 a `scripts/check-inventory.sh` proti ní diffuje (změníš-li ClusterRole schválně,
+  přepiš golden ve stejném commitu).
+- **Druhá ClusterRole** `<release>-sencai-agent-inventory` + binding (`templates/inventory-clusterrole*.yaml`) se vyrenderuje
+  jen při `inventory.enabled` **a** `rbac.create` **a** zapnuté sekci, která potřebuje čtení navíc (rozhoduje jediný helper
+  `sencai-agent.inventoryExtraRBAC`). Samé nodes/namespaces/workloads žádnou roli nevyrobí (pody, uzly i namespacy už
+  `clusterrole.yaml` dává). S `rbac.create: false` role nevznikne a `NOTES.txt` vypíše, co musí operátor udělit; agent pak
+  hlásí sekci jako **forbidden**, nikdy jako čistou.
+- **Každé nové sloveso má zdůvodnění** (tabulka níže). Jen `list`, nikdy `get`/`watch`, `secrets`, `configmaps`,
+  `serviceaccounts`, `replicasets`, `jobs`, `deployments`, `statefulsets`, `daemonsets`, `services`, `*` — `check-inventory.sh`
+  to hlídá nad vyrenderovanou rolí.
+
+| Pravidlo (jen ve druhé ClusterRole) | Sloveso | Proč právě to | Zapíná |
+|---|---|---|---|
+| `networking.k8s.io` `networkpolicies` | `list` | počet politik a default-deny každého namespace potřebuje politiky všech namespaců; clusterový list = ClusterRole. Agent čte jen DÉLKU `ingress`/`egress`, ne pravidla | `sections.networkPolicies` |
+| `networking.k8s.io` `ingresses` | `list` | hostnames a JMÉNA TLS secretů (Secret se nečte) | `sections.ingresses` |
+| `rbac.authorization.k8s.io` `clusterroles`, `clusterrolebindings`, `roles`, `rolebindings` | `list` | kdo drží cluster-admin a podobné; role jsou potřeba, aby šlo rozřešit `roleRef` bindingu. Čtení RBAC není `escalate`/`bind` | `sections.rbac` (**výchozí vypnuto**: jména subjektů jsou osobní údaje) |
+
+- **Hranice už NENÍ „pods nemá get“.** Tvrzení SEC-259 „agent čte jen počty, takže pods nemá `get`“ platilo, dokud agent
+  počítal; `list` ale vrací CELÉ objekty Podu včetně hodnot `env`, `args`, volumes a anotací. Skutečná hranice je tahle:
+  (1) RBAC dál nemá `get`, žádné secrets/configmaps/serviceaccounts a nová slovesa jsou `list` za opt-in hodnotami;
+  (2) **hranicí je kód agenta**: inventář dekóduje JSON do allowlist struktur (`sencai-agent/internal/k8s/inventory_project.go`
+  a projekční struktury v `inventory_{netpol,ingress,rbac,argo}.go`), které nemají pole pro env/args/volumes/anotace; dokazují to
+  canary testy (`TestProjectionNeverLeaks`, `TestProjectionIgnoresInjectedKeys`), golden wire polí a import tripwire;
+  (3) **poctivý limit**: stránka odpovědi na chvíli projde pamětí procesu, takže útočník, který ovládá image agenta, uvidí
+  to, co API server agentovi vrátí — proto `image.digest` (viz „Pohyblivý tag“ níže). `dryRun: print` ukáže zákazníkovi přesně, co by šlo ven.
+- **Validace při renderu zrcadlí agenta** (`parseInventoryConfig`): `enabled` je skutečný bool, `intervalSeconds` 60..86400,
+  `dryRun` ∈ {"", summary, print}, každé `sections.*` bool, `enabled` bez jediné sekce selže, namespace entry =
+  přesný název nebo prefix s jednou koncovou `*`, ≤ 50, bez duplicit. Pravidla jsou kopie — měnit jen společně.
+  **`SENCAI_INVENTORY_SECTIONS` se nikdy nevyrenderuje prázdné** (agent bere set-ale-prázdné jako chybu konfigurace);
+  při vypnutém inventáři se všemi sekcemi vypnutými spadne na výchozí seznam.
+- **Paměť:** při zapnutí se `inventory.resources` (limit 256Mi) přeloží přes `resources` a přidá `GOMEMLIMIT` (před `extraEnv`,
+  takže ho uživatel přebije). Flat manifest nechává 128Mi, dokud je operátor neupraví (poznámka v hlavičce).
+- **Flat manifest:** ConfigMap má šest klíčů se stejnými off hodnotami, `manifest/sencai-agent-inventory-rbac.yaml` je
+  volitelný (`kubectl apply`), `rbac` (a `argo`) blok je v něm ZAKOMENTOVANÝ mezi značkami `>>> OPT-IN` / `<<< OPT-IN`
+  — neapplikovaný soubor nic nedává, aplikovaný dává jen výchozí sekce.
+- **Parita hlídá `scripts/check-inventory.sh`** (CI krok „Cluster inventory“, lokálně
+  `HELM="docker run --rm -v $PWD:/w:ro -w /w alpine/helm:3.14.0" scripts/check-inventory.sh`): golden ClusterRole, žádná
+  inventářová role ve výchozím renderu, role = jen `list`, žádná role při `rbac.create=false`, šest klíčů shodných s flat
+  manifestem, pravidla role shodná s flat souborem (výchozí sekce aktivní, opt-in po odkomentování), a `must_fail` případy.
+  ⚠️ `helm lint` na chybách renderu neselhává, bránou je tenhle skript.
+- `ci/inventory-values.yaml` je jen pro CI (rbac + argo zapnuto). Vkládací bod pro Argo pravidlo je řádek `ARGO-RULE` v
+  `inventory-clusterrole.yaml` a helper `sencai-agent.inventoryExtraRBAC`.
+
 ## `imagePullPolicy: Always` — u pohyblivého tagu není volitelná (nález z 2026-08-09)
 
 Výchozí `image.tag` je `dev-latest`, tedy **pohyblivý** tag. S `IfNotPresent`
@@ -185,11 +237,13 @@ jde výchozí `image.tag` nahradit povinnou hodnotou.
 
 ```text
 k8s-agent/
-├── helm/sencai-agent/           # Helm chart (apiVersion v2, verze 0.7.0)
+├── helm/sencai-agent/           # Helm chart (apiVersion v2, verze 0.8.0)
 │   ├── Chart.yaml
 │   ├── values.yaml              # veškerá konfigurace (image, replicaCount, sencai.*, rbac, secretInjection, networkPolicy, health, resources)
 │   ├── ci/lint-values.yaml      # jen pro CI — placeholdery pro sencai.registrationToken/clusterName, viz „Tech stack → CI" níže
 │   ├── ci/secret-injection-values.yaml  # jen pro CI — druhý render se zapnutou Secret Injection (jinak by se ten kód v CI nikdy nespustil)
+│   ├── ci/inventory-values.yaml  # jen pro CI — render se zapnutým cluster inventory (rbac + argo)
+│   ├── ci/golden/clusterrole-0.7.2.yaml  # ClusterRole z 0.7.2 bajt po bajtu; výchozí render se s ní diffuje
 │   └── templates/
 │       ├── _helpers.tpl         # sencai-agent.apiPort + sencai-agent.port (NetworkPolicy) + sencai-agent.secretInjectionNamespaces / secretInjectionAdmissionPolicy (validace opt-inu, fail-closed)
 │       ├── deployment.yaml      # hlavní workload (Deployment, replicas: 1), securityContext hardening
@@ -198,6 +252,8 @@ k8s-agent/
 │       ├── clusterrolebinding.yaml
 │       ├── role.yaml            # namespace-scoped RBAC pro identity Secret (get/update/create, resourceNames-omezené)
 │       ├── rolebinding.yaml
+│       ├── inventory-clusterrole.yaml            # DRUHÁ ClusterRole (jen list), jen při inventory.enabled + rbac.create + sekci, která čtení potřebuje
+│       ├── inventory-clusterrolebinding.yaml
 │       ├── secretinjection-rbac.yaml             # Role+RoleBinding v KAŽDÉM opt-in namespace (get/create/update/delete na secrets)
 │       ├── secretinjection-admissionpolicy.yaml  # ValidatingAdmissionPolicy — API server pustí SA agenta jen na Secrety, které vlastní
 │       ├── serviceaccount.yaml
@@ -206,6 +262,7 @@ k8s-agent/
 ├── manifest/
 │   ├── sencai-agent-deployment.yaml  # flat single-file alternativa (bez Helmu) — obsahuje i Role/RoleBinding a (od 2026-08-09) NetworkPolicy
 │   ├── sencai-agent-secret-injection-rbac.yaml       # volitelné, per namespace přes sed (krok 3d v hlavičce deploymentu)
+│   ├── sencai-agent-inventory-rbac.yaml              # volitelné, jednou (krok 3e): ClusterRole+binding cluster inventory, rbac blok zakomentovaný
 │   └── sencai-agent-secret-injection-admission.yaml  # volitelné, jednou, Kubernetes 1.30+
 ├── .github/workflows/ci.yml     # helm-lint job (helm lint + helm template render gate, viz „Tech stack → CI")
 ├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-k8s-agent (F4.SECOPS.03)
@@ -222,7 +279,7 @@ nebuilduje, jen se aplikuje na cluster.
 
 | Vrstva | Technologie |
 |--------|------------|
-| Balení | Helm chart v2, chart verze `0.7.0`, appVersion `0.1.0` |
+| Balení | Helm chart v2, chart verze `0.8.0`, appVersion `0.1.0` |
 | Alternativa bez Helmu | Flat Kubernetes manifest (`kubectl apply -f`) |
 | Workload | Kubernetes `Deployment` (`apps/v1`), `replicas: 1` — do 2026-08-08 `DaemonSet`, viz sekce „Workload: Deployment, ne DaemonSet" výše |
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) **+** jen při zapnuté Secret Injection `Role`+`RoleBinding` v každém opt-in namespace a `ValidatingAdmissionPolicy` (viz sekce „Secret Injection" níže) |
@@ -254,6 +311,9 @@ nebuilduje, jen se aplikuje na cluster.
   - Probes / health → uprav `templates/deployment.yaml` **i** container spec
     ve flat manifestu, a drž `SENCAI_HEALTH_ADDR` v obou ConfigMapách na
     stejném portu, na který probes míří.
+  - Cluster inventory → ConfigMap klíče `SENCAI_INVENTORY_*` v `templates/configmap.yaml` **i** ve flat ConfigMapě (stejné off
+    hodnoty), role v `templates/inventory-clusterrole.yaml` **i** `manifest/sencai-agent-inventory-rbac.yaml`; validace v
+    `_helpers.tpl` zrcadlí `parseInventoryConfig` v `sencai-agent`. Drift chytá `scripts/check-inventory.sh`.
   - Secret Injection → Role v `templates/secretinjection-rbac.yaml` **i**
     `manifest/sencai-agent-secret-injection-rbac.yaml`, policy v
     `templates/secretinjection-admissionpolicy.yaml` **i**
@@ -323,8 +383,9 @@ flow logu k nerozeznání od běžného překládání jmen). `namespaceSelector
 + `ipBlock: 169.254.0.0/16` pokrývá CoreDNS i NodeLocal DNSCache, a ani jeden
 z těch peerů nemůže být externí resolver — selector vybírá jen pody tohoto
 clusteru, link-local je neroutovatelný mimo link.
-- ClusterRole verby zúžené — `pods` nemá `get`, jen `list`/`watch` (agent
-  reportuje jen počty, ne plné specy) — SEC-259; `services`/`deployments`/
+- ClusterRole verby zúžené — `pods` nemá `get`, jen `list`/`watch` — SEC-259. ⚠️ Chybějící `get` NEZNAMENÁ, že agent plné
+  specy nevidí: `list` vrací celé objekty Podu včetně `env`, `args`, volumes a anotací. Co z toho neodchází, je věcí kódu agenta
+  (allowlist projekce, viz sekce „Cluster inventory“); `services`/`deployments`/
   `daemonsets` odstraněny úplně 2026-08-08 (nepoužívaná — viz sekce
   „Perzistence identity agenta" výše)
 - Registration token v Kubernetes Secret, nikdy v ConfigMap

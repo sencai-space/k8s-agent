@@ -1,0 +1,77 @@
+# Sencai Fleet Agent - cluster inventory permissions (no Helm).
+#
+# Optional. Part of step 3e in sencai-agent-deployment.yaml's header; the Helm chart renders the
+# same ClusterRole from its inventory.* values (templates/inventory-clusterrole.yaml). Apply once:
+#
+#   kubectl apply -f sencai-agent-inventory-rbac.yaml
+#
+# What it grants: `list` on the kinds below, and nothing else - no get, no watch, no secrets, no
+# configmaps, no serviceaccounts, no replicasets, jobs, deployments, statefulsets, daemonsets or
+# services, no `*`. The agent polls, and it reads NAMES and structure: it never lists or reads a
+# Secret (an Ingress TLS entry names a Secret and the agent copies only that name), it decodes
+# only an allowlist of fields (no environment values, arguments, volumes, secret references or
+# annotations), and it is read-only. Listing roles is not `escalate` or `bind`: reading RBAC gives
+# no path to change it.
+#
+# nodes, namespaces and workloads (pods) need nothing from this file: the agent's ClusterRole in
+# sencai-agent-deployment.yaml lists nodes, namespaces and pods already.
+#
+# One block per section. Delete the blocks of the sections you do not want, and keep
+# SENCAI_INVENTORY_SECTIONS in the ConfigMap in step with what is left: a section the agent is
+# asked for and cannot read is reported as "forbidden" in the platform, never as clean.
+# rbac (and argo) are OFF by default - they are not in the default section list - so their blocks
+# are commented out: remove the leading "# " of every line between the OPT-IN markers to enable
+# one. Subject names in RBAC bindings are personal data (a User can be an e-mail address), which
+# is why rbac is opt-in.
+#
+# Memory: with the inventory on the agent needs more than the 128Mi in the Deployment - raise the
+# memory limit to 256Mi (request 96Mi, cpu limit 200m) and set GOMEMLIMIT=200MiB. The flat
+# Deployment keeps 128Mi until you edit it.
+#
+# To switch the inventory off again: set SENCAI_INVENTORY_ENABLED to "false", restart the agent
+# and
+#   kubectl delete clusterrole,clusterrolebinding sencai-agent-inventory
+# What the platform already stored is removed with the cluster in the platform.
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sencai-agent-inventory
+  labels:
+    app.kubernetes.io/name: sencai-agent
+    app.kubernetes.io/component: inventory
+rules:
+  # networkPolicies: per-namespace policy count and default-deny detection need the policies of
+  # every namespace, and a cluster-wide list needs a ClusterRole. The agent reads the NUMBER of
+  # rules of a policy, never their contents.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["list"]
+  # ingresses: hostnames and the NAMES of TLS secrets.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["list"]
+  # >>> OPT-IN rbac (off by default): who holds cluster-admin or another risky role. Roles are
+  # needed too, to resolve what a binding's roleRef grants.
+  # - apiGroups: ["rbac.authorization.k8s.io"]
+  #   resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
+  #   verbs: ["list"]
+  # <<< OPT-IN rbac
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sencai-agent-inventory
+  labels:
+    app.kubernetes.io/name: sencai-agent
+    app.kubernetes.io/component: inventory
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: sencai-agent-inventory
+subjects:
+  - kind: ServiceAccount
+    name: sencai-agent
+    namespace: sencai-system

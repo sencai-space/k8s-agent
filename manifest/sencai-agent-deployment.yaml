@@ -63,6 +63,30 @@
 #            kubectl -n sencai-system rollout restart deployment/sencai-agent
 #      The Helm chart does all four from its secretInjection.* values.
 #
+#   3e. OPTIONAL - Cluster inventory (off by default). Lets the agent report WHAT
+#      runs in the cluster: nodes, namespaces, network policies, pods aggregated to
+#      workloads (with the images and digests that run), ingresses and, if you choose,
+#      RBAC bindings and Argo CD Applications. Read-only, and an allowlisted projection:
+#      no environment values, arguments, volumes, secret references or annotations
+#      leave the cluster, and no Secret is ever listed or read. To see exactly what
+#      would be sent first, set SENCAI_INVENTORY_DRY_RUN to "print" (logs every chunk,
+#      sends nothing) and read the agent's log.
+#        - in the ConfigMap below set SENCAI_INVENTORY_ENABLED: "true"; the other
+#          SENCAI_INVENTORY_* keys narrow it (sections, namespaces, interval);
+#        - nodes, namespaces and workloads need no new permission. The network policy and
+#          ingress sections do (and rbac and argo, which are NOT in the default section list
+#          and have their rule blocks commented out in the file), so apply once:
+#            kubectl apply -f sencai-agent-inventory-rbac.yaml
+#          It grants `list` and nothing else, read the header of that file first. Without
+#          it a section answers "forbidden" in the platform - never "clean";
+#        - memory: while the inventory is on, raise the Deployment's memory limit to
+#          256Mi (request 96Mi, cpu limit 200m) and set GOMEMLIMIT=200MiB on the
+#          container. The 128Mi below is enough for the plain agent only. The Helm chart
+#          does both from inventory.resources and inventory.goMemLimit;
+#        - the agent reads the ConfigMap only at start, so if it is already running:
+#            kubectl -n sencai-system rollout restart deployment/sencai-agent
+#      The Helm chart does all of this from its inventory.* values.
+#
 #   4. Apply:
 #      kubectl apply -f sencai-agent-deployment.yaml
 #
@@ -245,6 +269,20 @@ data:
   # (per-namespace RBAC, a restart): see header step 3d.
   SENCAI_SECRET_INJECTION_ENABLED: "false"
   SENCAI_SECRET_INJECTION_NAMESPACES: ""                # e.g. "app-a,app-b"
+  # Cluster inventory - off. Turning it on takes more than ENABLED (permissions for some
+  # sections, memory, a restart): see header step 3e. Same keys, same off values as the
+  # Helm chart's ConfigMap (scripts/check-inventory.sh compares them).
+  SENCAI_INVENTORY_ENABLED: "false"
+  SENCAI_INVENTORY_INTERVAL: "900"                      # seconds, 60..86400
+  # Sections to collect, comma separated, in this order: nodes, namespaces,
+  # networkPolicies, workloads, ingresses, rbac, argo. Never empty: the agent reads an
+  # empty value as a configuration error. rbac and argo are opt-in on purpose.
+  SENCAI_INVENTORY_SECTIONS: "nodes,namespaces,networkPolicies,workloads,ingresses"
+  # Namespaces to inventory: exact names or a prefix ending in ONE *, e.g. "team-*"; at most
+  # 50 each; empty allow = all; deny wins over allow.
+  SENCAI_INVENTORY_NAMESPACES_ALLOW: ""
+  SENCAI_INVENTORY_NAMESPACES_DENY: ""
+  SENCAI_INVENTORY_DRY_RUN: ""                          # "" (off) | summary | print - both log and send nothing
 
 ---
 # Default-deny egress (SEC-265) — mirrors helm/sencai-agent/templates/networkpolicy.yaml.

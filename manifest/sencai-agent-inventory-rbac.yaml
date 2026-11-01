@@ -58,6 +58,13 @@ rules:
   #   resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
   #   verbs: ["list"]
   # <<< OPT-IN rbac
+  # >>> OPT-IN argo (off by default): the sync status, health and revision of Argo CD Applications.
+  # Helm values, kustomize and plugin env of an Application are never read, and the repository URL is
+  # stripped of credentials. A cluster without Argo CD answers 404, which the agent reports as not_installed.
+  # - apiGroups: ["argoproj.io"]
+  #   resources: ["applications"]
+  #   verbs: ["list"]
+  # <<< OPT-IN argo
 
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -75,6 +75,16 @@ grep -q '"networkpolicies"' "$tmp/defaultsections-role.yaml" && grep -q '"ingres
 render $inv --show-only templates/inventory-clusterrole.yaml --set inventory.sections.rbac=false > "$tmp/no-rbac-role.yaml"
 if grep -q 'clusterrolebindings' "$tmp/no-rbac-role.yaml"; then fail "sections.rbac=false still renders the RBAC rule"; fi
 grep -q 'clusterrolebindings' "$tmp/on-clusterrole.yaml" || fail "sections.rbac=true must render the RBAC rule"
+# Argo CD: a rule only with sections.argo, list only, and not by default.
+grep -q '"argoproj.io"' "$tmp/on-clusterrole.yaml" && grep -q '"applications"' "$tmp/on-clusterrole.yaml" || fail "sections.argo=true must render the applications rule"
+if grep -q 'argoproj.io' "$tmp/defaultsections-role.yaml"; then fail "argo is off by default but its rule was rendered"; fi
+render $inv --show-only templates/inventory-clusterrole.yaml --set inventory.sections.argo=false > "$tmp/no-argo-role.yaml"
+if grep -q 'argoproj.io' "$tmp/no-argo-role.yaml"; then fail "sections.argo=false still renders the applications rule"; fi
+# Argo alone is enough for the role to exist, and it holds that one rule.
+render $base --set inventory.enabled=true --set inventory.sections.argo=true --set inventory.sections.networkPolicies=false --set inventory.sections.ingresses=false \
+  --show-only templates/inventory-clusterrole.yaml > "$tmp/argo-only-role.yaml"
+grep -q '"applications"' "$tmp/argo-only-role.yaml" || fail "sections.argo alone must render the inventory role"
+if grep -q -e 'networkpolicies' -e 'ingresses' -e 'clusterroles' "$tmp/argo-only-role.yaml"; then fail "sections.argo alone rendered a rule of another section"; fi
 # SENCAI_INVENTORY_SECTIONS is never empty, whatever the values: the agent reads set-but-empty as a configuration error.
 for f in default on core-only norbac defaultsections; do
   if grep -q 'SENCAI_INVENTORY_SECTIONS: ""' "$tmp/$f.yaml"; then fail "$f: SENCAI_INVENTORY_SECTIONS is empty"; fi

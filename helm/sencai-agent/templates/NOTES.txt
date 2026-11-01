@@ -46,6 +46,9 @@ rbac.create is false, so YOU must grant the extra reads - verb `list` and nothin
 {{- if has "rbac" $sections }}
   rbac.authorization.k8s.io: clusterroles, clusterrolebindings, roles, rolebindings
 {{- end }}
+{{- if has "argo" $sections }}
+  argoproj.io: applications
+{{- end }}
 {{- end }}
 {{- end }}
 Memory: the agent runs with inventory.resources over resources (limit {{ .Values.inventory.resources.limits.memory }}) and GOMEMLIMIT={{ .Values.inventory.goMemLimit }}.

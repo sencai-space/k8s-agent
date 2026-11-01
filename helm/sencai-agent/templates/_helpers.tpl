@@ -359,13 +359,13 @@ its 128Mi; a listing of a big cluster does not fit in that.
 
 {{/*
 sencai-agent.inventoryExtraRBAC — "true" when the inventory is on AND at least one switched-on section needs a
-read beyond clusterrole.yaml (network policies, ingresses, RBAC), the empty string otherwise. nodes, namespaces
+read beyond clusterrole.yaml (network policies, ingresses, RBAC, Argo CD), the empty string otherwise. nodes, namespaces
 and workloads need none. The one place that says it: inventory-clusterrole.yaml, its binding and NOTES.txt all
 ask here, so a section cannot get a ClusterRole in one of them and not in another.
 */}}
 {{- define "sencai-agent.inventoryExtraRBAC" -}}
 {{- if include "sencai-agent.inventoryEnabled" . -}}
 {{- $sections := splitList "," (include "sencai-agent.inventorySections" .) -}}
-{{- if or (has "networkPolicies" $sections) (has "ingresses" $sections) (has "rbac" $sections) -}}true{{- end -}}
+{{- if or (has "networkPolicies" $sections) (has "ingresses" $sections) (has "rbac" $sections) (has "argo" $sections) -}}true{{- end -}}
 {{- end -}}
 {{- end -}}

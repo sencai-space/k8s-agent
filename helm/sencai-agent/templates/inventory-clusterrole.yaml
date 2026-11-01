@@ -46,4 +46,14 @@ rules:
     verbs: ["list"]
   {{- end }}
   {{- /* ARGO-RULE: VM-303 inserts its block directly below this line */ -}}
+  {{- if has "argo" $sections }}
+  # sections.argo (off by default): the sync status, health and revision of Argo CD Applications, so that
+  # "the fix is deployed" can be checked against what Argo CD says is synced. `list` only. An Application can
+  # carry secrets (Helm values and parameters, kustomize, plugin env); the agent decodes none of that, and strips
+  # credentials, query and fragment from the repository URL. A cluster without Argo CD answers 404 on this
+  # resource, which the agent reports as not_installed (complete, no records), not as an error.
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["list"]
+  {{- end }}
 {{- end }}

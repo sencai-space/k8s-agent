@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Fixed (QA-19, 2026-11-13)
+- CI: the step "Validate manifests" only printed the file names and could never fail. It is now `scripts/validate-manifests.sh`: kubeconform (pinned image `ghcr.io/yannh/kubeconform:v0.6.7`, Kubernetes 1.30.0, `-strict`) over `manifest/*.yaml`, offline, no cluster. The 15 resources of the four manifests are valid; a copy with `replicas: "one"` fails with exit 1. The workflow also runs on `pull_request` now (commits here carry `[skip ci]`, so the push-only trigger never ran the gates on the work that matters). Locally: `scripts/validate-manifests.sh` (`DOCKER_RUN_ARGS="--network host"` if the docker bridge has no internet).
+
 ### Fixed (2026-11-01, chart 0.8.0 renders on a release that has no `inventory` block; VM-302 review)
 
 - **Bug:** `helm upgrade --reuse-values` from any chart before 0.8.0 failed to render. `--reuse-values` replaces the new chart's `values.yaml` with the old release's values, so `.Values.inventory` is absent, and `templates/configmap.yaml` (`.Values.inventory.namespaces`) and `templates/NOTES.txt` (`.namespaces.allow`, `.resources.limits.memory`, `.goMemLimit`) dereferenced it without a guard: `nil pointer evaluating interface {}.namespaces` (`helm template ci ./helm/sencai-agent -f ci/lint-values.yaml --set inventory=null`, Helm 3.14.0). The natural way to turn the inventory on from there, `--reuse-values --set inventory.enabled=true`, leaves `inventory` as just `{enabled: true}` and failed in `NOTES.txt` (`nil pointer evaluating interface {}.allow`); with NOTES bypassed it rendered `GOMEMLIMIT=200MiB` on a container that kept its 128Mi limit - a soft limit above the hard one, which is an OOM kill rather than a garbage collection.

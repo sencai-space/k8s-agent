@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: ["dev"]
+  # Also on pull requests: the commits of this repo carry [skip ci], so a push-only trigger never ran the gates on
+  # the work that matters. The same checks run locally: scripts/check-inventory.sh and scripts/validate-manifests.sh.
+  pull_request:
 
 jobs:
   helm-lint:
@@ -81,7 +84,8 @@ jobs:
         # `helm template` exiting 0 would hide a guard that stopped failing, hence the explicit must_fail checks.
         run: scripts/check-inventory.sh
 
-      - name: Validate manifests
-        run: |
-          kubectl version --client=true 2>/dev/null || true
-          find ./manifest -name "*.yaml" -exec echo "Validating: {}" \;
+      - name: Validate flat manifests (kubeconform, offline)
+        # Checks manifest/*.yaml against the Kubernetes schemas (-strict: unknown fields fail too). The step that
+        # stood here only printed the file names and could not fail. Runs the pinned kubeconform image; see
+        # scripts/validate-manifests.sh for what it does and does not catch.
+        run: scripts/validate-manifests.sh

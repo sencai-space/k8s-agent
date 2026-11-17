@@ -433,24 +433,18 @@ spec:
           effect: NoSchedule
       containers:
         - name: sencai-agent
-          # ⚠️ `dev-latest` is a MOVING tag and this pod runs with imagePullPolicy
-          # Always: every pod start pulls whatever was published last, unreviewed
-          # and unsigned, into a pod holding a cluster-wide read ClusterRole.
-          # No versioned (semver) tag exists for this image yet, so the file ships
-          # with `dev-latest`. For anything beyond a throwaway cluster pin it by
-          # content before applying — replace the line below with
+          # REPLACE the tag below with a released, signed version of this image before applying (the file ships with a
+          # placeholder that does not exist, so applying it unedited fails to pull instead of running an unreviewed build):
+          #   cosign verify --key cosign.pub ghcr.io/sencai-space/sencai-k8s-agent:v0.3.9      (see the README, "Pinning the image")
+          # and for anything beyond a throwaway cluster pin it by content as well:
           #   image: ghcr.io/sencai-space/sencai-k8s-agent@sha256:<64 hex>
-          # (resolve it with: docker buildx imagetools inspect <image>:dev-latest).
-          # The Helm chart does this from `image.digest`.
-          image: ghcr.io/sencai-space/sencai-k8s-agent:dev-latest
-          # Always, ne IfNotPresent: výchozí tag je `dev-latest`, tedy POHYBLIVÝ.
-          # S IfNotPresent si uzel nechá první stažený image navždy a nová verze
-          # se nikdy nenasadí — rollout přitom proběhne "úspěšně" a nic to neřekne.
-          # Naletěl jsem na to 2026-08-09 při ověřování perzistence identity: pod
-          # běžel starý build a vypadalo to jako chyba v novém kódu.
-          # Kdo si připne neměnný digest (@sha256:...), může si tohle přepnout
-          # zpátky na IfNotPresent — u neměnné reference je to správně.
-          imagePullPolicy: Always
+          # (resolve it with: docker buildx imagetools inspect ghcr.io/sencai-space/sencai-k8s-agent:<version>).
+          # The Helm chart does this from `image.tag` and `image.digest`.
+          image: ghcr.io/sencai-space/sencai-k8s-agent:v0.0.0-REPLACE-WITH-A-SIGNED-RELEASE
+          # IfNotPresent: a released version tag is immutable, so a node may keep what it pulled. If you put a MOVING tag here
+          # (dev-latest, a throwaway cluster only) change this to Always, otherwise the node keeps the first image it ever pulled and a
+          # rollout "succeeds" without deploying anything (found 2026-08-09).
+          imagePullPolicy: IfNotPresent
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false

@@ -1,14 +1,10 @@
 {{/*
 sencai-agent.image — the image reference the agent container runs.
 
-`image.digest` (optional, default empty) pins the container by content:
-the reference becomes `<repository>@sha256:<64 hex>` and `image.tag` is
-no longer used to pull. A digest is the only reference that cannot move
-under you, and it is the supported way to pin today because no versioned
-(semver) tag is published for sencai-k8s-agent — only the moving
-`dev-latest` / `prod-latest` and per-commit `dev-*` / `prod-<commit sha>`
-tags exist (sencai-agent's ci.yml). A malformed digest is refused at
-render time rather than left for the kubelet to reject as an
+`image.tag` is required (a released, signed version of sencai-k8s-agent such as v0.3.9, see the README,
+"Pinning the image"); there is no default, so nobody runs a build nobody chose. `image.digest` (optional, default empty)
+pins the container by content as well: the reference becomes `<repository>@sha256:<64 hex>` and `image.tag` is no longer
+used to pull. A malformed digest is refused at render time rather than left for the kubelet to reject as an
 InvalidImageName on every pod start.
 */}}
 {{- define "sencai-agent.image" -}}
@@ -19,7 +15,8 @@ InvalidImageName on every pod start.
 {{- end -}}
 {{- printf "%s@%s" .Values.image.repository $digest -}}
 {{- else -}}
-{{- printf "%s:%s" .Values.image.repository (toString .Values.image.tag) -}}
+{{- $tag := required "image.tag is required: set it to a released, signed version of sencai-k8s-agent (for example --set image.tag=v0.3.9, verify it with cosign first, see the README: Pinning the image)" .Values.image.tag -}}
+{{- printf "%s:%s" .Values.image.repository (toString $tag) -}}
 {{- end -}}
 {{- end -}}
 

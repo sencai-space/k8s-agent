@@ -8,6 +8,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Changed (VULN-13, 2026-11-17) - BREAKING default
+- **`image.tag` has no default any more and the chart refuses to render without one** (`required` in `sencai-agent.image`; chart 0.9.0). The pod holds a cluster-wide read ClusterRole, so it must run a released, signed version: `sencai-agent`'s `release.yml` now builds, pushes and signs `ghcr.io/sencai-space/sencai-k8s-agent:<version>` with the KMS key of the host agent; verify with `cosign verify --key cosign.pub` and pin `image.tag` plus `image.digest` (README, "Pinning the image"). `image.pullPolicy` defaults to `IfNotPresent` (a released tag is immutable); a moving tag still renders, with the NOTES warning, and wants `Always`. The flat manifest ships a placeholder tag that does not exist, so applying it unedited fails to pull. `ci/lint-values.yaml` sets a placeholder tag. **Upgrading from a 0.8.x chart:** pass `--set image.tag=<signed version>` (with `--reuse-values` the old `dev-latest` tag of the stored values is kept, but pass the new one anyway).
+- `release.yml` (manual dispatch): packages the chart with the image tag of a release filled in and pushes it to `oci://ghcr.io/sencai-space/helm/sencai-agent`. The chart is not signed with the KMS key (the GCP trust for it is bound to the `sencai-agent` repository).
+
 ### Fixed (QA-19, 2026-11-13)
 - CI: the step "Validate manifests" only printed the file names and could never fail. It is now `scripts/validate-manifests.sh`: kubeconform (pinned image `ghcr.io/yannh/kubeconform:v0.6.7`, Kubernetes 1.30.0, `-strict`) over `manifest/*.yaml`, offline, no cluster. The 15 resources of the four manifests are valid; a copy with `replicas: "one"` fails with exit 1. The workflow also runs on `pull_request` now (commits here carry `[skip ci]`, so the push-only trigger never ran the gates on the work that matters). Locally: `scripts/validate-manifests.sh` (`DOCKER_RUN_ARGS="--network host"` if the docker bridge has no internet).
 

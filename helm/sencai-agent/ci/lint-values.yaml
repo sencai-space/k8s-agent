@@ -9,3 +9,6 @@
 sencai:
   registrationToken: ci-lint-placeholder-token
   clusterName: ci-lint-placeholder-cluster
+# image.tag has no default (VULN-13): a placeholder release tag, never pulled by a render.
+image:
+  tag: v0.0.0-ci

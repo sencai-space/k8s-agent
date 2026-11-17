@@ -345,9 +345,9 @@ A partially-written Secret (only one of the two keys present) is treated as
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `image.repository` | Agent container image | `ghcr.io/sencai-space/sencai-k8s-agent` |
-| `image.tag` | Image tag. `dev-latest` is a moving tag — see "Pinning the image" | `dev-latest` |
+| `image.tag` | **Required.** A released, signed version such as `v0.3.9` — see "Pinning the image" | `""` |
 | `image.digest` | Optional `sha256:<64 hex>`; when set the container runs `<repository>@<digest>` and `image.tag` is not used to pull | `""` |
-| `image.pullPolicy` | Must stay `Always` while `image.tag` is a moving tag — see below | `Always` |
+| `image.pullPolicy` | `IfNotPresent` for a released tag; `Always` if you run a moving tag — see below | `IfNotPresent` |
 | `replicaCount` | Agent pods. Keep at 1 — more just duplicates the cluster registration | `1` |
 | `sencai.apiUrl` | Sencai platform API URL | `https://app.sencai.space` |
 | `sencai.registrationToken` | Registration token (required) | `""` |
@@ -373,51 +373,35 @@ A partially-written Secret (only one of the two keys present) is treated as
 | `resources.limits.memory` | Memory limit per pod | `128Mi` |
 | `resources.limits.cpu` | CPU limit per pod | `100m` |
 
-### `imagePullPolicy` is `Always` on purpose
+### `imagePullPolicy`
 
-The default `image.tag` is `dev-latest`, which is a **moving** tag. With
-`IfNotPresent` a node keeps the first image it ever pulled, forever: a new
-build is never deployed, and `kubectl rollout status` still reports success.
-Nothing surfaces the mismatch — the only symptom is that the running code is
-not the code you shipped.
-
-This is not hypothetical. It cost a debugging session on 2026-08-09 while
-verifying identity persistence: the pod was running an older build and it
-looked like a bug in the new code.
-
-If you pin the image by digest (`image.digest`), switching back to
-`IfNotPresent` is correct and saves a registry round-trip per pod start.
+The default is `IfNotPresent`: `image.tag` has no default and a released version tag never moves, so a node may keep what it pulled. If you run a **moving** tag
+(`dev-latest`, a throwaway cluster only), set `image.pullPolicy=Always`: with `IfNotPresent` a node keeps the first image it ever pulled, a new build is never
+deployed and `kubectl rollout status` still reports success. This cost a debugging session on 2026-08-09 (the pod ran an older build and it looked like a bug in new code).
 
 ### Pinning the image
 
-The default `image.tag` is `dev-latest` and the chart and the flat manifest
-both run it with `imagePullPolicy: Always`. That means every pod start (a
-reschedule, a node drain, a `helm upgrade`) pulls whatever was published last
-— unreviewed, unsigned, and with no way to go back to what ran yesterday —
-into a pod that holds a cluster-wide read ClusterRole (and, with
-`secretInjection`, write access to Secrets in the namespaces you opted in).
-`helm install` prints a warning about it for as long as a `*-latest` tag is in
-use.
+The agent pod holds a cluster-wide read ClusterRole (and, with `secretInjection`, write access to Secrets in the namespaces you opted in), so it must run a build somebody
+chose. Since VULN-13 there is **no default `image.tag`**: the chart refuses to render without one, and the flat manifest ships a placeholder that does not exist. What to use:
 
-The default is still `dev-latest` because there is **no versioned tag to
-prescribe**: as of 2026-10-25, `sencai-agent`'s `ci.yml` publishes
-`sencai-k8s-agent` as `dev-latest`, `prod-latest` and `prod-<commit sha>`
-(on pushes to `main` that run CI), and its signed, semver-tagged release
-workflow builds the host-fleet image only. The registry itself was not listed
-for this note (the package is private and the token used lacked
-`read:packages`), so which `prod-<sha>` tags actually exist is unverified.
+1. **A released, signed version.** Every release of `sencai-agent` (`release.yml`) also builds, pushes and signs `ghcr.io/sencai-space/sencai-k8s-agent:<version>` with the same
+   KMS key as the host agent. Verify it with the release's `cosign.pub` (the same one the host agent pins and `install.sh` uses, see `sencai-agent/RELEASE.md`, section 3):
 
-What you can do today is pin by content:
+   ```bash
+   cosign verify --key cosign.pub ghcr.io/sencai-space/sencai-k8s-agent:v0.3.9
+   docker buildx imagetools inspect ghcr.io/sencai-space/sencai-k8s-agent:v0.3.9 | sed -n 's/^Digest: *//p'   # the digest of what you just verified
+   helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
+     --set image.tag=v0.3.9 \
+     --set image.digest=sha256:<64 hex> \
+     ...
+   ```
 
-```bash
-# resolve the digest of the build you have reviewed (needs access to the private image)
-docker buildx imagetools inspect ghcr.io/sencai-space/sencai-k8s-agent:dev-latest
+   With the digest the container runs `<repository>@<digest>` and the tag is only a label. The image is private (an `imagePullSecret` is needed, chart value `imagePullSecrets`).
+2. **The packaged chart.** This repository's `release.yml` (manual dispatch) packages the chart with the image tag of a release filled in and pushes it to
+   `oci://ghcr.io/sencai-space/helm/sencai-agent` (`helm pull oci://ghcr.io/sencai-space/helm/sencai-agent --version <chart version>`). The chart is **not signed** with the KMS key:
+   the GCP trust that lets a workflow use it is bound to the `sencai-agent` repository (an owner step). The chart holds no binary; what it starts is the image above, which you verify yourself.
+3. **A moving tag** (`dev-latest`, `prod-latest`, `prod-<commit sha>`) only on a throwaway cluster: unreviewed and unsigned, and `helm install` warns about it.
 
-helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
-  --set image.digest=sha256:<64 hex> \
-  --set image.pullPolicy=IfNotPresent \
-  ...
-```
 
 For the flat manifest, replace the `image:` line with
 `ghcr.io/sencai-space/sencai-k8s-agent@sha256:<64 hex>`. A malformed

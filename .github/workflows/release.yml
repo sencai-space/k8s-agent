@@ -1,0 +1,75 @@
+name: Release chart
+
+# MANUAL ONLY. Packages the Helm chart for ONE released version of the agent and publishes it as an OCI artifact in GHCR (VULN-13).
+#
+#   gh workflow run release.yml -f image_tag=v0.3.9 -f chart_version=0.9.0
+#
+# The image `ghcr.io/sencai-space/sencai-k8s-agent:<image_tag>` is built and signed by sencai-agent's release.yml (KMS key); this workflow
+# only refuses a tag that does not exist in GHCR and then fills it in as the chart's default `image.tag` of the PACKAGED copy (the source
+# chart keeps `tag: ""` and refuses to render without one). The chart is NOT signed: the trust that lets a workflow use the KMS key is
+# bound to the sencai-agent repository (owner step in GCP IAM). The chart contains no binary; the customer verifies the image with
+# `cosign verify --key cosign.pub` (README, "Pinning the image").
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Released agent version (the image tag), with the leading v, e.g. v0.3.9'
+        required: true
+      chart_version:
+        description: 'Chart version (semver, no leading v), e.g. 0.9.0 or 0.9.0-rc1; set on the packaged chart, Chart.yaml is not changed'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Validate the inputs
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          CHART_VERSION: ${{ inputs.chart_version }}
+        run: |
+          [[ "$IMAGE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::image_tag must be a released vX.Y.Z[-prerelease] version"; exit 1; }
+          [[ "$CHART_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::chart_version must be X.Y.Z[-prerelease]"; exit 1; }
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: The image must exist
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: docker manifest inspect "ghcr.io/sencai-space/sencai-k8s-agent:${IMAGE_TAG}" > /dev/null
+
+      - name: Fill in the tag, render, package
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          CHART_VERSION: ${{ inputs.chart_version }}
+        run: |
+          set -euo pipefail
+          # a copy: the source chart keeps `tag: ""` (required)
+          cp -r helm/sencai-agent /tmp/chart
+          sed -i "s|^  tag: \"\"|  tag: ${IMAGE_TAG}|" /tmp/chart/values.yaml
+          grep -q "^  tag: ${IMAGE_TAG}$" /tmp/chart/values.yaml
+          helm template rel /tmp/chart --set sencai.registrationToken=ci --set sencai.clusterName=ci | grep -q "sencai-k8s-agent:${IMAGE_TAG}"
+          helm package /tmp/chart --version "${CHART_VERSION}" --app-version "${IMAGE_TAG}" --destination /tmp/out
+          ls -l /tmp/out
+
+      - name: Push the chart (OCI)
+        env:
+          CHART_VERSION: ${{ inputs.chart_version }}
+        run: |
+          set -euo pipefail
+          helm push "/tmp/out/sencai-agent-${CHART_VERSION}.tgz" oci://ghcr.io/sencai-space/helm

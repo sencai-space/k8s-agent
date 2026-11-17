@@ -231,21 +231,17 @@ Hodnota je proto `Always` v obou artefaktech (`values.yaml` klíč
 vrátit k `IfNotPresent` — u neměnné reference je to správně a ušetří registry
 round-trip při startu každého podu.
 
-### Pohyblivý tag `dev-latest` je i bezpečnostní problém (2026-10-25)
+### Obraz agenta je verzovaný a podepsaný release, `image.tag` je povinný (VULN-13, 2026-11-17)
 
-Pod s clusterovým ClusterRole (a s `secretInjection` i zápisem do Secretů) si při
-každém startu stáhne to, co bylo naposledy publikováno — bez review, bez podpisu,
-bez cesty zpět. Výchozí hodnota se **nemění**, protože neexistuje verzovaný tag,
-který by šlo předepsat: `sencai-agent`'s `ci.yml` publikuje `sencai-k8s-agent` jen
-jako `dev-latest`, `prod-latest` a `prod-<commit sha>` a podepsaný semver release
-(`release.yml`) staví jen host-fleet image (přečteno z `origin/main` repa
-`sencai-agent`; registr sám jsem nevylistoval — balíček je privátní a token neměl
-`read:packages`, takže které `prod-<sha>` tagy reálně existují, je neověřeno).
-Co chart umí dnes: `image.digest` (volitelný `sha256:<64 hex>`, špatný tvar selže při
-renderu), `templates/NOTES.txt` s varováním, dokud běží `*-latest` bez digestu, a
-varovné komentáře u `image:` ve `values.yaml` i ve flat manifestu. **Nedořešeno:**
-podepsaný a verzovaný tag z `sencai-agent` (+ `cosign verify` v dokumentaci) — pak
-jde výchozí `image.tag` nahradit povinnou hodnotou.
+Pod s clusterovým ClusterRole (a s `secretInjection` i zápisem do Secretů) musí spouštět build, který někdo vybral. Dřív měl chart výchozí `dev-latest` (pohyblivý tag, bez
+podpisu, bez cesty zpět). Dnes: `sencai-agent`'s `release.yml` při každém release staví, pushuje a **podepisuje** `ghcr.io/sencai-space/sencai-k8s-agent:<verze>` stejným KMS klíčem
+jako hostového agenta (ověření: `cosign verify --key cosign.pub`, `sencai-agent/RELEASE.md`), `image.tag` nemá výchozí hodnotu (`required` v `sencai-agent.image`, chart 0.9.0), flat
+manifest nese neexistující placeholder, `image.pullPolicy` je `IfNotPresent` (neměnný tag). `image.digest` zůstává (`sha256:<64 hex>`, špatný tvar selže při renderu) a README doporučuje
+tag i digest zároveň. Pohyblivý tag se dál vyrenderuje (throwaway cluster), s varováním v `NOTES.txt`; chce `pullPolicy: Always`.
+
+Distribuce chartu: `release.yml` v tomto repozitáři (ruční dispatch) zabalí chart s tagem releasu doplněným jako výchozí a pošle ho do `oci://ghcr.io/sencai-space/helm/sencai-agent`.
+**Chart není podepsaný** (KMS klíč lze použít jen z workflow repa `sencai-agent`, důvěra v GCP je vázaná na něj; přenést ji je lidský krok v GCP IAM). Chart neobsahuje binárku, spouští ten
+podepsaný obraz, který si zákazník ověří sám. `helm lint` při `required` selže jen jako INFO, gate je `helm template` (viz Gotchas).
 
 ---
 

@@ -42,6 +42,16 @@ jobs:
         # including the guards that must keep failing on a broken input.
         run: helm template ci ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml > /dev/null
 
+      - name: Helm template — image.tag is required (VULN-13)
+        # The chart must refuse to render without an image tag: a default would put an unreviewed build into a pod with a ClusterRole.
+        run: |
+          set -euo pipefail
+          chart=./helm/sencai-agent
+          if helm template ci $chart --set sencai.registrationToken=x --set sencai.clusterName=y > /tmp/notag.out 2>&1; then
+            echo "::error::the chart rendered without image.tag"; exit 1
+          fi
+          grep -q "image.tag is required" /tmp/notag.out
+
       - name: Helm template — Secret Injection on (render gate)
         # The default render leaves Secret Injection off, so none of its
         # templates or validation would ever execute in the step above. This

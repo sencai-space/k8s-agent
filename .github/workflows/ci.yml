@@ -81,6 +81,12 @@ jobs:
           must_fail --set secretInjection.enabled=false
           must_fail --set-string secretInjection.enabled=true
           must_fail --set secretInjection.admissionPolicy.mode=required
+          must_fail --set secretInjection.admissionPolicy.mode=sometimes
+          must_fail --set 'secretInjection.namespaces[0]=ns-a' --set 'secretInjection.namespaces[1]=ns-a'
+          must_fail --set 'secretInjection.namespaces={}'
+          # one over the 50-entry cap the backend enforces on the capability list the agent reports
+          over=""; for i in $(seq 1 51); do over="$over --set secretInjection.namespaces[$((i-1))]=ns-$i"; done
+          must_fail $over
 
       - name: Cluster inventory - render gate and chart/manifest parity
         # The inventory is OFF by default, so none of its templates or checks would run in the steps above. This

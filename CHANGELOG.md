@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Added (CORE-22)
+- The Secret Injection render gate also checks that the chart refuses an unknown `admissionPolicy.mode`, a duplicate namespace, an empty `namespaces` list and 51 namespaces (one over the cap). The chart already refused all four; they came from the older `wt/secret-injection-k8s` branch, whose guards, values, templates and manifests the dev chart (0.9.0) already contains in a different form.
+
 ### Changed (VULN-13, 2026-11-17) - BREAKING default
 - **`image.tag` has no default any more and the chart refuses to render without one** (`required` in `sencai-agent.image`; chart 0.9.0). The pod holds a cluster-wide read ClusterRole, so it must run a released, signed version: `sencai-agent`'s `release.yml` now builds, pushes and signs `ghcr.io/sencai-space/sencai-k8s-agent:<version>` with the KMS key of the host agent; verify with `cosign verify --key cosign.pub` and pin `image.tag` plus `image.digest` (README, "Pinning the image"). `image.pullPolicy` defaults to `IfNotPresent` (a released tag is immutable); a moving tag still renders, with the NOTES warning, and wants `Always`. The flat manifest ships a placeholder tag that does not exist, so applying it unedited fails to pull. `ci/lint-values.yaml` sets a placeholder tag. **Upgrading from a 0.8.x chart:** pass `--set image.tag=<signed version>` (with `--reuse-values` the old `dev-latest` tag of the stored values is kept, but pass the new one anyway).
 - `release.yml` (manual dispatch): packages the chart with the image tag of a release filled in and pushes it to `oci://ghcr.io/sencai-space/helm/sencai-agent`. The chart is not signed with the KMS key (the GCP trust for it is bound to the `sencai-agent` repository).

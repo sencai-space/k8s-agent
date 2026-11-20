@@ -146,6 +146,12 @@ tiše ignoroval. Agent se zapnutou funkcí hlásil každý namespace jako
 
 ---
 
+## Traffic switching — Role per namespace s resourceNames (CLOUD-36, 2026-11-20)
+
+`sencai-agent` umí `k8s_traffic.switch`/`rollback`: váhy `<name>-blue`/`<name>-green` jednoho Traefik `TraefikService`, jen v podepsané obálce od platformy a jen pro objekty z lokálního allowlistu. Chart k tomu má opt-in `trafficSwitch.{enabled,objects}` (výchozí vypnuto): ConfigMap `SENCAI_TRAFFIC_*` a v každém namespace `Role`+`RoleBinding` (`traffic-rbac.yaml`) s `get, update` na `traefikservices` zúženě přes `resourceNames` a `get` na `endpoints`. Nikdy ClusterRole, nikdy `patch`/`list`/`create`/`delete`. Render odmítne `kube-*`, vlastní namespace, špatná jména, duplicity, > 50 a nesoulad `enabled`/`objects` (kopie `parseTrafficConfig` v sencai-agent, měnit jen společně); CI to hlídá (`ci/traffic-values.yaml`). Flat manifest zatím nemá. Každý traffic příkaz navíc chce důvěru admina organizace v platformě.
+
+---
+
 ## Cluster inventory — volitelná druhá ClusterRole (chart 0.8.0, VM-302, 2026-11-01)
 
 `sencai-agent` (`cmd/k8sagent`, `internal/k8s/inventory*.go`) umí s `SENCAI_INVENTORY_ENABLED=true` hlásit, CO v clusteru

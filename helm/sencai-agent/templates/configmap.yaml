@@ -1,4 +1,5 @@
 {{- $secretInjectionNamespaces := include "sencai-agent.secretInjectionNamespaces" . -}}
+{{- $trafficAllow := include "sencai-agent.trafficAllow" . -}}
 {{- $inventoryEnabled := include "sencai-agent.inventoryEnabled" . -}}
 {{- $inventoryNamespaces := (.Values.inventory | default dict).namespaces | default dict -}}
 apiVersion: v1
@@ -35,6 +36,10 @@ data:
   # per-namespace Roles come from secretinjection-rbac.yaml.
   SENCAI_SECRET_INJECTION_ENABLED: {{ if $secretInjectionNamespaces }}"true"{{ else }}"false"{{ end }}
   SENCAI_SECRET_INJECTION_NAMESPACES: {{ $secretInjectionNamespaces | quote }}
+  # Traffic switching opt-in (values trafficSwitch.*). Always rendered, also when off. The per-namespace Roles come from
+  # traffic-rbac.yaml; the agent accepts a k8s_traffic.* command only inside a signed envelope AND only for an object listed here.
+  SENCAI_TRAFFIC_ENABLED: {{ if $trafficAllow }}"true"{{ else }}"false"{{ end }}
+  SENCAI_TRAFFIC_ALLOW: {{ $trafficAllow | quote }}
   # Cluster inventory (values inventory.*). Always rendered, also when off, for the
   # same reason as the Secret Injection keys: an upgrade that turns the feature off must
   # really remove the old values from the agent. SENCAI_INVENTORY_SECTIONS is never

@@ -1,0 +1,70 @@
+{{- /*
+Traffic switching RBAC (CLOUD-36) — one Role + RoleBinding in EACH namespace that holds an opted-in object.
+
+What the agent does with it (sencai-agent's internal/k8s/traffic.go): it reads and updates the one Traefik
+TraefikService it was told to switch (get, update — no patch, no list, no watch, no create, no delete), and reads the
+Endpoints of the green Service to check that a ready pod stands behind it before it keeps the new weights.
+
+Why narrow: the rule on traefikservices names the objects (resourceNames), exactly the entries of trafficSwitch.objects
+in that namespace, so a compromised agent still cannot touch another route of the same namespace. A Role per namespace
+and never a ClusterRole: the operator opts in to specific objects, and the grant is exactly as wide as that decision.
+Endpoints cannot be narrowed by name (the Service name is chosen at runtime by the signed command), so the Role reads
+endpoints in that namespace; the agent additionally refuses any object that is not on its own allowlist.
+
+Rendered only when rbac.create is true. With rbac.create: false the ConfigMap still carries the opt-in, and the
+operator owns the Roles.
+*/ -}}
+{{- $allow := include "sencai-agent.trafficAllow" . -}}
+{{- if and .Values.rbac.create $allow }}
+{{- $byNamespace := dict -}}
+{{- range $entry := splitList "," $allow }}
+{{- $parts := splitList "/" $entry }}
+{{- $ns := index $parts 0 }}
+{{- $name := index $parts 2 }}
+{{- $names := (get $byNamespace $ns) | default list }}
+{{- $_ := set $byNamespace $ns (append $names $name) }}
+{{- end }}
+{{- range $ns := keys $byNamespace | sortAlpha }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Name }}-sencai-agent-traffic
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $.Chart.Name }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/version: {{ $.Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    # kubectl get role -A -l app.kubernetes.io/component=traffic-switch
+    app.kubernetes.io/component: traffic-switch
+rules:
+  - apiGroups: ["traefik.io"]
+    resources: ["traefikservices"]
+    resourceNames: {{ get $byNamespace $ns | sortAlpha | toJson }}
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-sencai-agent-traffic
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: {{ $.Chart.Name }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/version: {{ $.Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    app.kubernetes.io/component: traffic-switch
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Release.Name }}-sencai-agent-traffic
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.serviceAccount.name | default "sencai-agent" }}
+    namespace: {{ $.Values.sencai.namespace | default "sencai-system" }}
+{{- end }}
+{{- end }}

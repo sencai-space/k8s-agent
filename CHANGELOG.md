@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Added (CLOUD-36, 2026-11-20)
+- **Traffic switching opt-in** (`trafficSwitch.enabled`, `trafficSwitch.objects: [{namespace, name}]`, off by default). Renders `SENCAI_TRAFFIC_ENABLED` / `SENCAI_TRAFFIC_ALLOW` (sorted `namespace/TraefikService/name` entries) in the ConfigMap and, per namespace, a `Role` + `RoleBinding` (`traffic-rbac.yaml`) that grants `get` and `update` on `traefikservices` restricted by `resourceNames` to exactly the listed objects, plus `get` on `endpoints` (the agent checks the green Service has a ready pod). Never a ClusterRole, never `patch`/`list`/`create`/`delete`. The render refuses what the agent would refuse (`kube-*`, the agent's own namespace, bad names, duplicates, more than 50, `enabled` without objects and the reverse, a string `enabled`); CI renders it on (`ci/traffic-values.yaml`) and checks the refusals. The agent accepts the command only in a platform-signed envelope (see sencai-agent). Flat manifest: not added yet (use the chart).
+
 ### Added (CORE-22)
 - The Secret Injection render gate also checks that the chart refuses an unknown `admissionPolicy.mode`, a duplicate namespace, an empty `namespaces` list and 51 namespaces (one over the cap). The chart already refused all four; they came from the older `wt/secret-injection-k8s` branch, whose guards, values, templates and manifests the dev chart (0.9.0) already contains in a different form.
 

@@ -1,0 +1,14 @@
+# Values used ONLY by CI (.github/workflows/ci.yml) to render the chart with traffic switching ON, so the per-namespace
+# Role and the render-time validation actually run. Listed out of order on purpose: the chart sorts. Placeholders only.
+sencai:
+  registrationToken: ci-lint-placeholder-token
+  clusterName: ci-lint-placeholder-cluster
+trafficSwitch:
+  enabled: true
+  objects:
+    - namespace: shop
+      name: web
+    - namespace: blog
+      name: site
+    - namespace: shop
+      name: api

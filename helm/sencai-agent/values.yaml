@@ -396,3 +396,14 @@ podAnnotations: {}
 
 # Priority class for the agent pod
 priorityClassName: ""
+
+# Traffic switching (CLOUD-36). Off by default. The platform may instruct this agent to move traffic between the blue and
+# green versions of one Traefik TraefikService (weights of `<name>-blue` / `<name>-green`), but only (1) inside a command
+# signed by the platform's fleet key, (2) for objects listed here, (3) after an organisation admin trusted the agent. The
+# chart renders a Role per namespace restricted to exactly these objects (get/update) plus read of Endpoints. Every
+# entry is a TraefikService; never kube-* and never the agent's own namespace.
+trafficSwitch:
+  enabled: false
+  objects: []
+  # - namespace: shop
+  #   name: api

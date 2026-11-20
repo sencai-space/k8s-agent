@@ -382,3 +382,58 @@ ask here, so a section cannot get a ClusterRole in one of them and not in anothe
 {{- if or (has "networkPolicies" $sections) (has "ingresses" $sections) (has "rbac" $sections) (has "argo" $sections) -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+sencai-agent.trafficAllow — validate trafficSwitch.enabled and trafficSwitch.objects and emit the allowlist the
+agent reads as SENCAI_TRAFFIC_ALLOW: "namespace/TraefikService/name" entries, sorted and comma-joined, when the
+feature is on; the empty string when it is off.
+
+These are the rules sencai-agent's parseTrafficConfig applies, checked here too so a bad value fails at install time
+before a Role is granted: every object is a TraefikService named by namespace and name (DNS-1123), never in kube-*
+or the agent's own namespace, no duplicates, at most 50; enabled without objects (or the reverse) is refused.
+*/}}
+{{- define "sencai-agent.trafficAllow" -}}
+{{- $t := .Values.trafficSwitch | default dict -}}
+{{- $enabled := $t.enabled | default false -}}
+{{- if not (kindIs "bool" $enabled) -}}
+{{- fail (printf "trafficSwitch.enabled must be true or false (a YAML boolean, not a string), got %v" $enabled) -}}
+{{- end -}}
+{{- $raw := $t.objects | default list -}}
+{{- if not (kindIs "slice" $raw) -}}
+{{- fail (printf "trafficSwitch.objects must be a YAML list of {namespace, name}, got %v" $raw) -}}
+{{- end -}}
+{{- $own := .Values.sencai.namespace | default "sencai-system" -}}
+{{- $seen := dict -}}
+{{- $out := list -}}
+{{- range $o := $raw -}}
+{{- if not (kindIs "map" $o) -}}
+{{- fail (printf "trafficSwitch.objects entries must be {namespace, name}, got %v" $o) -}}
+{{- end -}}
+{{- $ns := trim ($o.namespace | default "") -}}
+{{- $name := trim ($o.name | default "") -}}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns)) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $name)) -}}
+{{- fail (printf "trafficSwitch.objects entry %v/%v is not a valid namespace and TraefikService name (DNS-1123 labels)" $ns $name) -}}
+{{- end -}}
+{{- if or (hasPrefix "kube-" $ns) (eq $ns $own) -}}
+{{- fail (printf "trafficSwitch.objects entry %s/%s is refused: kube-* namespaces and the agent's own namespace (%s) are never traffic targets" $ns $name $own) -}}
+{{- end -}}
+{{- $key := printf "%s/TraefikService/%s" $ns $name -}}
+{{- if hasKey $seen $key -}}
+{{- fail (printf "trafficSwitch.objects lists %s more than once" $key) -}}
+{{- end -}}
+{{- $_ := set $seen $key true -}}
+{{- $out = append $out $key -}}
+{{- end -}}
+{{- if gt (len $out) 50 -}}
+{{- fail (printf "trafficSwitch.objects lists %d objects; the limit is 50" (len $out)) -}}
+{{- end -}}
+{{- if and $enabled (eq (len $out) 0) -}}
+{{- fail "trafficSwitch.enabled is true but trafficSwitch.objects names no object — nothing could ever be switched" -}}
+{{- end -}}
+{{- if and (not $enabled) (gt (len $out) 0) -}}
+{{- fail "trafficSwitch.objects is set but trafficSwitch.enabled is not true — set enabled: true, or empty the list" -}}
+{{- end -}}
+{{- if $enabled -}}
+{{- sortAlpha $out | join "," -}}
+{{- end -}}
+{{- end -}}

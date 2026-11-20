@@ -88,6 +88,34 @@ jobs:
           over=""; for i in $(seq 1 51); do over="$over --set secretInjection.namespaces[$((i-1))]=ns-$i"; done
           must_fail $over
 
+      - name: Helm template - traffic switching on (render gate)
+        # Traffic switching is OFF by default, so its Role template and validation would never run above. Render it on,
+        # check the grants stay as narrow as promised, and that the refusals still refuse.
+        run: |
+          set -euo pipefail
+          chart=./helm/sencai-agent
+          base="-f $chart/ci/lint-values.yaml -f $chart/ci/traffic-values.yaml"
+          helm template ci $chart $base > /tmp/traffic.yaml
+          grep -q 'SENCAI_TRAFFIC_ALLOW: "blog/TraefikService/site,shop/TraefikService/api,shop/TraefikService/web"' /tmp/traffic.yaml
+          grep -q 'resourceNames: \["api","web"\]' /tmp/traffic.yaml
+          grep -q 'resourceNames: \["site"\]' /tmp/traffic.yaml
+          ! grep -q 'traefikservices' <(helm template ci $chart -f $chart/ci/lint-values.yaml)
+          # no ClusterRole may grant traefikservices, and the verbs stay get/update
+          ! grep -B3 -A6 'traefikservices' /tmp/traffic.yaml | grep -E 'patch|create|delete|list|watch|\*'
+          must_fail() {
+            if helm template ci $chart $base "$@" > /dev/null 2>&1; then
+              echo "::error::render accepted what it must refuse: $*"
+              exit 1
+            fi
+          }
+          must_fail --set 'trafficSwitch.objects[0].namespace=kube-system'
+          must_fail --set 'trafficSwitch.objects[0].namespace=sencai-system'
+          must_fail --set 'trafficSwitch.objects[0].name=Not_A_Name'
+          must_fail --set trafficSwitch.enabled=false
+          must_fail --set-string trafficSwitch.enabled=true
+          must_fail --set 'trafficSwitch.objects={}'
+          must_fail --set 'trafficSwitch.objects[3].namespace=shop' --set 'trafficSwitch.objects[3].name=api'
+
       - name: Cluster inventory - render gate and chart/manifest parity
         # The inventory is OFF by default, so none of its templates or checks would run in the steps above. This
         # renders it on (ci/inventory-values.yaml) and asserts what scripts/check-inventory.sh documents:

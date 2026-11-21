@@ -437,3 +437,27 @@ or the agent's own namespace, no duplicates, at most 50; enabled without objects
 {{- sortAlpha $out | join "," -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+sencai-agent.trafficAdmissionPolicy — emits "true" when the ValidatingAdmissionPolicy that limits what this agent may change
+on a TraefikService should be rendered, the empty string otherwise (CLOUD-36 review M4). trafficSwitch.admissionPolicy.mode:
+auto (render when the cluster serves admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy), required (refuse the install
+without it) or off. `helm template` has no cluster: pass --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy.
+*/}}
+{{- define "sencai-agent.trafficAdmissionPolicy" -}}
+{{- $ts := .Values.trafficSwitch | default dict -}}
+{{- $ap := $ts.admissionPolicy | default dict -}}
+{{- $mode := $ap.mode | default "auto" -}}
+{{- if not (has $mode (list "auto" "required" "off")) -}}
+{{- fail (printf "trafficSwitch.admissionPolicy.mode must be one of auto, required, off — got %v" $mode) -}}
+{{- end -}}
+{{- $served := .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" -}}
+{{- if include "sencai-agent.trafficAllow" . -}}
+{{- if and (eq $mode "required") (not $served) -}}
+{{- fail "trafficSwitch.admissionPolicy.mode is required, but this cluster does not serve admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+)" -}}
+{{- end -}}
+{{- if and (ne $mode "off") $served -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}

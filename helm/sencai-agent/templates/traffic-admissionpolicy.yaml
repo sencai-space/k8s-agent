@@ -1,0 +1,90 @@
+{{- /*
+Traffic switching — ValidatingAdmissionPolicy (CLOUD-36 review M4). Rendered by sencai-agent.trafficAdmissionPolicy.
+
+RBAC can allow `update` on a named TraefikService but not say WHICH fields; an `update` is the whole object. For requests made
+by THIS agent's ServiceAccount only, this policy denies any update that changes something other than the `weight` of the two
+weighted services: the service names, kinds, ports, schemes, strategy, sticky and health-check settings, forwarding flags and
+the top-level spec must stay as they were, a mirroring spec is refused, and the number of services cannot change. Metadata
+(the previous-weights and last-deployment annotations) is not checked.
+
+What it does not cover: a field a future Traefik CRD adds to a weighted service entry. It compares the fields listed below, so
+extend the list when the CRD grows. failurePolicy: Fail; the message is static on purpose.
+*/ -}}
+{{- if include "sencai-agent.trafficAdmissionPolicy" . }}
+{{- $ns := .Values.sencai.namespace | default "sencai-system" }}
+{{- $sa := .Values.serviceAccount.name | default "sencai-agent" }}
+{{- $name := printf "%s-sencai-agent-traffic" .Release.Name }}
+{{- $allow := include "sencai-agent.trafficAllow" . }}
+{{- $namespaces := list }}
+{{- range $entry := splitList "," $allow }}{{- $namespaces = append $namespaces (index (splitList "/" $entry) 0) }}{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/component: traffic-switch
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["traefikservices"]
+  matchConditions:
+    - name: only-this-agent
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ $ns }}:{{ $sa }}'"
+  variables:
+    - name: n
+      expression: "object.spec.weighted.services"
+    - name: o
+      expression: "oldObject.spec.weighted.services"
+  validations:
+    - expression: >-
+        has(object.spec.weighted) && has(oldObject.spec.weighted) && !has(object.spec.mirroring) &&
+        variables.n.size() == variables.o.size() &&
+        variables.n.map(s, s.name) == variables.o.map(s, s.name) &&
+        variables.n.map(s, has(s.kind) ? string(s.kind) : '') == variables.o.map(s, has(s.kind) ? string(s.kind) : '') &&
+        variables.n.map(s, has(s.namespace) ? string(s.namespace) : '') == variables.o.map(s, has(s.namespace) ? string(s.namespace) : '') &&
+        variables.n.map(s, has(s.port) ? string(s.port) : '') == variables.o.map(s, has(s.port) ? string(s.port) : '') &&
+        variables.n.map(s, has(s.scheme) ? string(s.scheme) : '') == variables.o.map(s, has(s.scheme) ? string(s.scheme) : '') &&
+        variables.n.map(s, has(s.strategy) ? string(s.strategy) : '') == variables.o.map(s, has(s.strategy) ? string(s.strategy) : '') &&
+        variables.n.map(s, has(s.serversTransport) ? string(s.serversTransport) : '') == variables.o.map(s, has(s.serversTransport) ? string(s.serversTransport) : '') &&
+        variables.n.map(s, has(s.passHostHeader) ? string(s.passHostHeader) : '') == variables.o.map(s, has(s.passHostHeader) ? string(s.passHostHeader) : '') &&
+        variables.n.map(s, has(s.nativeLB) ? string(s.nativeLB) : '') == variables.o.map(s, has(s.nativeLB) ? string(s.nativeLB) : '') &&
+        variables.n.map(s, has(s.nodePortLB) ? string(s.nodePortLB) : '') == variables.o.map(s, has(s.nodePortLB) ? string(s.nodePortLB) : '') &&
+        variables.n.map(s, has(s.sticky)) == variables.o.map(s, has(s.sticky)) &&
+        variables.n.filter(s, has(s.sticky)).map(s, s.sticky) == variables.o.filter(s, has(s.sticky)).map(s, s.sticky) &&
+        variables.n.map(s, has(s.healthCheck)) == variables.o.map(s, has(s.healthCheck)) &&
+        variables.n.filter(s, has(s.healthCheck)).map(s, s.healthCheck) == variables.o.filter(s, has(s.healthCheck)).map(s, s.healthCheck) &&
+        variables.n.map(s, has(s.responseForwarding)) == variables.o.map(s, has(s.responseForwarding)) &&
+        variables.n.filter(s, has(s.responseForwarding)).map(s, s.responseForwarding) == variables.o.filter(s, has(s.responseForwarding)).map(s, s.responseForwarding) &&
+        has(object.spec.weighted.sticky) == has(oldObject.spec.weighted.sticky) &&
+        (!has(object.spec.weighted.sticky) || object.spec.weighted.sticky == oldObject.spec.weighted.sticky)
+      reason: Forbidden
+      message: "sencai-agent may only change the weights of a TraefikService it switches traffic on, nothing else in its spec"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/component: traffic-switch
+spec:
+  policyName: {{ $name }}
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ $namespaces | uniq | sortAlpha | toJson }}
+{{- end }}

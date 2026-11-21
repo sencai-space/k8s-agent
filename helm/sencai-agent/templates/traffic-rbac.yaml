@@ -2,14 +2,14 @@
 Traffic switching RBAC (CLOUD-36) — one Role + RoleBinding in EACH namespace that holds an opted-in object.
 
 What the agent does with it (sencai-agent's internal/k8s/traffic.go): it reads and updates the one Traefik
-TraefikService it was told to switch (get, update — no patch, no list, no watch, no create, no delete), and reads the
-Endpoints of the green Service to check that a ready pod stands behind it before it keeps the new weights.
+TraefikService it was told to switch (get, update — no patch, no list, no watch, no create, no delete), and lists the
+EndpointSlices of the Services that carry traffic to check that a ready pod stands behind it before it keeps the new weights.
 
 Why narrow: the rule on traefikservices names the objects (resourceNames), exactly the entries of trafficSwitch.objects
 in that namespace, so a compromised agent still cannot touch another route of the same namespace. A Role per namespace
 and never a ClusterRole: the operator opts in to specific objects, and the grant is exactly as wide as that decision.
-Endpoints cannot be narrowed by name (the Service name is chosen at runtime by the signed command), so the Role reads
-endpoints in that namespace; the agent additionally refuses any object that is not on its own allowlist.
+EndpointSlices cannot be narrowed by name (the Service name is chosen at runtime by the signed command), so the Role lists
+endpointslices in that namespace; the agent additionally refuses any object that is not on its own allowlist.
 
 Rendered only when rbac.create is true. With rbac.create: false the ConfigMap still carries the opt-in, and the
 operator owns the Roles.
@@ -43,9 +43,9 @@ rules:
     resources: ["traefikservices"]
     resourceNames: {{ get $byNamespace $ns | sortAlpha | toJson }}
     verbs: ["get", "update"]
-  - apiGroups: [""]
-    resources: ["endpoints"]
-    verbs: ["get"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -404,6 +404,12 @@ priorityClassName: ""
 # entry is a TraefikService; never kube-* and never the agent's own namespace.
 trafficSwitch:
   enabled: false
+  # A ValidatingAdmissionPolicy that lets this agent change only the weights of the listed TraefikServices (RBAC cannot
+  # narrow an `update` to a field). auto = render when the cluster serves it (Kubernetes 1.30+), required = refuse to
+  # install without it, off = never. Without it a compromised agent token could rewrite the whole spec of an allowlisted
+  # object (point it at any Service); see the README.
+  admissionPolicy:
+    mode: auto
   objects: []
   # - namespace: shop
   #   name: api

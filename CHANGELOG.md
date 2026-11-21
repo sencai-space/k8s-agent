@@ -8,6 +8,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Fixed (CLOUD-36 independent review, 2026-11-21)
+- **M4: a ValidatingAdmissionPolicy limits the agent to changing weights** of the allowlisted TraefikServices (`templates/traffic-admissionpolicy.yaml`, `trafficSwitch.admissionPolicy.mode` auto | required | off, default auto, needs Kubernetes 1.30+). RBAC can allow `update` on a named object but not say which fields; without the policy a compromised agent token could rewrite the whole spec (point it at any Service). The policy compares the service names, kinds, ports, schemes, strategy, sticky, health-check and forwarding fields and refuses a mirroring spec; a field a future Traefik CRD adds is not covered.
+- The Role now grants `list` on `endpointslices` instead of `get` on `endpoints` (agent change L4). An agent older than this release still reads Endpoints and fails the check on the new Role: upgrade chart and image together.
+- Chart 0.10.1.
+
 ### Added (CLOUD-36, 2026-11-20)
 - **Traffic switching opt-in** (`trafficSwitch.enabled`, `trafficSwitch.objects: [{namespace, name}]`, off by default). Renders `SENCAI_TRAFFIC_ENABLED` / `SENCAI_TRAFFIC_ALLOW` (sorted `namespace/TraefikService/name` entries) in the ConfigMap and, per namespace, a `Role` + `RoleBinding` (`traffic-rbac.yaml`) that grants `get` and `update` on `traefikservices` restricted by `resourceNames` to exactly the listed objects, plus `get` on `endpoints` (the agent checks the green Service has a ready pod). Never a ClusterRole, never `patch`/`list`/`create`/`delete`. The render refuses what the agent would refuse (`kube-*`, the agent's own namespace, bad names, duplicates, more than 50, `enabled` without objects and the reverse, a string `enabled`); CI renders it on (`ci/traffic-values.yaml`) and checks the refusals. The agent accepts the command only in a platform-signed envelope (see sencai-agent). Flat manifest: not added yet (use the chart).
 

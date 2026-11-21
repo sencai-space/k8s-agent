@@ -39,30 +39,30 @@ spec:
     - name: only-this-agent
       expression: "request.userInfo.username == 'system:serviceaccount:{{ $ns }}:{{ $sa }}'"
   variables:
-    - name: n
+    - name: newSvcs
       expression: "object.spec.weighted.services"
-    - name: o
+    - name: oldSvcs
       expression: "oldObject.spec.weighted.services"
   validations:
     - expression: >-
         has(object.spec.weighted) && has(oldObject.spec.weighted) && !has(object.spec.mirroring) &&
-        variables.n.size() == variables.o.size() &&
-        variables.n.map(s, s.name) == variables.o.map(s, s.name) &&
-        variables.n.map(s, has(s.kind) ? string(s.kind) : '') == variables.o.map(s, has(s.kind) ? string(s.kind) : '') &&
-        variables.n.map(s, has(s.namespace) ? string(s.namespace) : '') == variables.o.map(s, has(s.namespace) ? string(s.namespace) : '') &&
-        variables.n.map(s, has(s.port) ? string(s.port) : '') == variables.o.map(s, has(s.port) ? string(s.port) : '') &&
-        variables.n.map(s, has(s.scheme) ? string(s.scheme) : '') == variables.o.map(s, has(s.scheme) ? string(s.scheme) : '') &&
-        variables.n.map(s, has(s.strategy) ? string(s.strategy) : '') == variables.o.map(s, has(s.strategy) ? string(s.strategy) : '') &&
-        variables.n.map(s, has(s.serversTransport) ? string(s.serversTransport) : '') == variables.o.map(s, has(s.serversTransport) ? string(s.serversTransport) : '') &&
-        variables.n.map(s, has(s.passHostHeader) ? string(s.passHostHeader) : '') == variables.o.map(s, has(s.passHostHeader) ? string(s.passHostHeader) : '') &&
-        variables.n.map(s, has(s.nativeLB) ? string(s.nativeLB) : '') == variables.o.map(s, has(s.nativeLB) ? string(s.nativeLB) : '') &&
-        variables.n.map(s, has(s.nodePortLB) ? string(s.nodePortLB) : '') == variables.o.map(s, has(s.nodePortLB) ? string(s.nodePortLB) : '') &&
-        variables.n.map(s, has(s.sticky)) == variables.o.map(s, has(s.sticky)) &&
-        variables.n.filter(s, has(s.sticky)).map(s, s.sticky) == variables.o.filter(s, has(s.sticky)).map(s, s.sticky) &&
-        variables.n.map(s, has(s.healthCheck)) == variables.o.map(s, has(s.healthCheck)) &&
-        variables.n.filter(s, has(s.healthCheck)).map(s, s.healthCheck) == variables.o.filter(s, has(s.healthCheck)).map(s, s.healthCheck) &&
-        variables.n.map(s, has(s.responseForwarding)) == variables.o.map(s, has(s.responseForwarding)) &&
-        variables.n.filter(s, has(s.responseForwarding)).map(s, s.responseForwarding) == variables.o.filter(s, has(s.responseForwarding)).map(s, s.responseForwarding) &&
+        variables.newSvcs.size() == variables.oldSvcs.size() &&
+        variables.newSvcs.map(s, s.name) == variables.oldSvcs.map(s, s.name) &&
+        variables.newSvcs.map(s, has(s.kind) ? string(s.kind) : '') == variables.oldSvcs.map(s, has(s.kind) ? string(s.kind) : '') &&
+        variables.newSvcs.map(s, has(s.namespace) ? string(s.namespace) : '') == variables.oldSvcs.map(s, has(s.namespace) ? string(s.namespace) : '') &&
+        variables.newSvcs.map(s, has(s.port) ? string(s.port) : '') == variables.oldSvcs.map(s, has(s.port) ? string(s.port) : '') &&
+        variables.newSvcs.map(s, has(s.scheme) ? string(s.scheme) : '') == variables.oldSvcs.map(s, has(s.scheme) ? string(s.scheme) : '') &&
+        variables.newSvcs.map(s, has(s.strategy) ? string(s.strategy) : '') == variables.oldSvcs.map(s, has(s.strategy) ? string(s.strategy) : '') &&
+        variables.newSvcs.map(s, has(s.serversTransport) ? string(s.serversTransport) : '') == variables.oldSvcs.map(s, has(s.serversTransport) ? string(s.serversTransport) : '') &&
+        variables.newSvcs.map(s, has(s.passHostHeader) ? string(s.passHostHeader) : '') == variables.oldSvcs.map(s, has(s.passHostHeader) ? string(s.passHostHeader) : '') &&
+        variables.newSvcs.map(s, has(s.nativeLB) ? string(s.nativeLB) : '') == variables.oldSvcs.map(s, has(s.nativeLB) ? string(s.nativeLB) : '') &&
+        variables.newSvcs.map(s, has(s.nodePortLB) ? string(s.nodePortLB) : '') == variables.oldSvcs.map(s, has(s.nodePortLB) ? string(s.nodePortLB) : '') &&
+        variables.newSvcs.map(s, has(s.sticky)) == variables.oldSvcs.map(s, has(s.sticky)) &&
+        variables.newSvcs.filter(s, has(s.sticky)).map(s, s.sticky) == variables.oldSvcs.filter(s, has(s.sticky)).map(s, s.sticky) &&
+        variables.newSvcs.map(s, has(s.healthCheck)) == variables.oldSvcs.map(s, has(s.healthCheck)) &&
+        variables.newSvcs.filter(s, has(s.healthCheck)).map(s, s.healthCheck) == variables.oldSvcs.filter(s, has(s.healthCheck)).map(s, s.healthCheck) &&
+        variables.newSvcs.map(s, has(s.responseForwarding)) == variables.oldSvcs.map(s, has(s.responseForwarding)) &&
+        variables.newSvcs.filter(s, has(s.responseForwarding)).map(s, s.responseForwarding) == variables.oldSvcs.filter(s, has(s.responseForwarding)).map(s, s.responseForwarding) &&
         has(object.spec.weighted.sticky) == has(oldObject.spec.weighted.sticky) &&
         (!has(object.spec.weighted.sticky) || object.spec.weighted.sticky == oldObject.spec.weighted.sticky)
       reason: Forbidden

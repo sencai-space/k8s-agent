@@ -220,6 +220,66 @@ bindingy a Argo CD Applications). Smlouva: „cluster inventory“ (M3). Chart a
   odstraní scheme, přihlašovací údaje, query a fragment (`git.example/x.git`) a když agent neumí poznat, kde končí userinfo (heslo se
   syrovým `/`, `?`, `#`), repozitář vůbec nehlásí. Destinační namespace vyloučený filtrem se hlásí jako `excluded`.
 
+## Cluster inventory na reálném clusteru — měření a hranice (F6.FLEET.05, 2026-11-27)
+
+Do 2026-11-27 běžel inventář jen proti syntetickým datům a testům (`sencai-agent/internal/k8s/inventory_scale_test.go`, k3d harness). Tohle je první běh **skutečného agenta
+proti nasazenému backendu a skutečnému UI**. Číst jako měření jednoho pokusu, ne jako záruku: zdroje chyb jsou vypsané níž.
+
+**Sestava.** Dočasný k3s `v1.37.2+k3s1` (embedded etcd) na Hetzner `cx43` (8 vCPU, 16 GB; `cx53` Hetzner nepřidělil) v hel1: control-plane + 1 až 3 workery, po testu smazané. Agent
+`sencai-k8s-agent` `dev-latest` (`sha256:9b5a0c19…`, postavený 2026-11-17), chart `0.10.1` z `origin/dev` `ed4ed4f`, **všech sedm sekcí zapnuto** (včetně `rbac` a `argo`), `intervalSeconds: 60`
+(minimum charta; výchozí je 900). Backend `dev` (`sencai-backend` `K8S_INVENTORY_ENABLED=true`) přes SSH reverzní tunel z vývojářského stroje (dev je za VPN), **časy proto zahrnují
+tunel**. Zátěž: 30 namespaců, Deploymenty s podem `pause` (dva kontejnery, čtyři proměnné prostředí, anotace), později 1 080 jednopodových Deploymentů.
+
+| Stav clusteru | Pody | Workloady | JSON podů z API serveru | Snapshot (záznamů / bajtů / chunků) | Cyklus s odesláním | Cyklus beze změny | RSS agenta |
+|---|---|---|---|---|---|---|---|
+| prázdný cluster | 5 | 4 | 74 kB | 19 / 5,7 kB / 1 | 0,6 s | 0,2 s | 38 MiB |
+| 600 podů | 604 | 600 | 7,2 MB | 679 / 573 kB / 1 | 1,9 s | 1,0 s | 49 MiB (peak) |
+| 1 200 podů | 1 204 | 600 | 14,8 MB | 680 / 573 kB / 1 | 2,6 až 3,2 s | 2,1 s | 49 MiB |
+| **3 000 podů** | 3 004 | 600 | 36,1 MB | 681 / 573 kB / 1 | 5,4 až 5,5 s | 4,6 až 4,8 s | **52,7 MiB (peak)** |
+| 1 680 workloadů | 1 684 | 1 684 | 17,0 MB | 1 761 / 1,17 MB / **2** | 4,5 až 5,3 s | 2,9 s | ≤ 52,7 MiB |
+
+- **Velikost snapshotu roste s počtem WORKLOADŮ, ne podů:** 3 000 podů v 600 workloadech poslalo stejných 573 kB jako 600 podů. Záznam má 0,7 až 0,85 kB. Chunk má strop 700 KiB
+  (`chunkBudgetBytes`), takže 2 chunky přišly až kolem 1 000 workloadů. **Nezměněný cluster nic neposílá** (786 B, 0 chunků), ale cyklus ho musí celý přečíst: ~1,5 ms na pod, tedy
+  4,6 s při 3 000 podech. Při 60 s intervalu je to ~8 % času, při výchozích 900 s zanedbatelné.
+- **Stránkování:** pody se čtou po `pageSizePods = 250` (12 požadavků po ~3 MB při 3 000 podech), jedna stránka nikdy nad `maxPageBytes` 32 MiB. Agent drží stránku, ne cluster: **36 MB JSON podů
+  prošlo agentem s peakem 52,7 MiB RSS** (limit chartu 256 Mi, `GOMEMLIMIT` 200 MiB), bez restartu a bez OOM. Čtecí API backendu vrací sekce po 25 řádcích, **nejvýš po 100** (101 a víc = 400),
+  tedy 1 684 workloadů = 17 stránek po ~104 kB (0,33 s); UI jich ukazuje 25 na stránku (68 stránek workloadů, 185 stránek 4 602 nálezů).
+- **Stropy v kódu, kterých tenhle pokus nedosáhl** (`inventory_wire.go`): 20 000 workloadů, 50 000 kontejnerů, 200 chunků, snapshot 24 MiB. Extrapolace 0,67 kB na záznam dává u 20 000 workloadů
+  ~13 MB a ~19 chunků, tedy pod všemi stropy. **Je to extrapolace, ne měření**: reálné pody na tom nešly (viz níž), horní hranici kryje jen syntetický test z repa (10 000 podů).
+
+**Hranice SEC-259 — co se na reálném clusteru potvrdilo.**
+1. **RBAC** (`kubectl auth can-i` jako ServiceAccount agenta): `list`/`watch` pods, `list` nodes, networkpolicies, ingresses, rolebindings a (cluster)role(binding)s; **`get` na pody ne**, žádné
+   secrets, configmaps, serviceaccounts, deployments ani replicasets, žádné `create`/`delete`, `pods/exec` ani `pods/log`. Starší věta „agent čte jen počty, takže pods nemá `get`“ platí jen pro `get`:
+   `list` vrací celé objekty podů, takže hranici nedrží RBAC, ale kód.
+2. **Kód** (allowlist projekce): do podů jsem dal značkovací hodnoty (env `APP_NAME`, `ENVIRONMENT`, `LOG_LEVEL`, `FEATURE_FLAGS`, argument sidecaru `--mode=sidecar`, anotace `owner`, hodnoty labelů
+   `team-*`). Po průchodu agent → backend jsem přečetl **všech 17 stránek / 1 684 uložených workloadů a žádná z těch hodnot v odpovědi není**. Klíče řádku workloadu: `automountToken, containers,
+   controllerInferred, environmentId, firstSeenAt, hostNetwork, hostPid, kind, lastSeenAt, name, namespace, pods, serviceAccount`; klíče kontejneru: `capabilitiesAdd, digest, digestKind, image, imageId,
+   init, name, pinned, platform, pods, privileged, pullPolicy, readOnlyRootFs, registry, repository, requestsSet, runAsNonRoot, tag`. To je důkaz o tom, co backend UKLÁDÁ; co agent po drátě posílá,
+   se na reálném clusteru neměřilo (jen `dryRun: print` by to ukázal), takže tvrzení „po drátě nic navíc“ dál drží testy z repa, ne tenhle pokus.
+
+**Limity clusteru, které pokus našel (nejsou chybou agenta, ale určují, kolik podů reálně vyrobíš).**
+- **Linux bridge `cni0` má tvrdý strop 1 023 podů na node** (`failed to connect "veth…" to bridge cni0: exchange full`). Změřeno přesně: 1 023 běžících podů na každém plném node, zbytek visel v `ContainerCreating`.
+  `kubelet max-pods` na to nestačí: s `4000` scheduler node naplnil až na strop a pody zůstaly viset. Platí pro každý cluster s bridge CNI (flannel v k3s), ne jen pro k3s.
+- **Pod stojí ~10,6 MB RAM na node** (shim + tři `pause` procesy, dva kontejnery na pod), 16GB node unese ~1 300 podů; **control-plane s ~1 000 pody se udusil** (load 470, API `ServiceUnavailable`).
+- Scheduler při dávce nasype pody na nejprázdnější node, ne rovnoměrně: dvakrát skončilo 2 300 podů na jednom node. Pomohl `max-pods: 900` na workerech (scheduler pak strop respektuje) a control-plane bez podů.
+
+**Co pokus našel v produktu.**
+- ✅ **Scheduler neznal `K8S_INVENTORY_ENABLED`** (nebyl v patchi dev ani prod, jen na `sencai-backend`). `clusterinventory.Enabled()` čte proměnnou v každém procesu a scheduler spouští synchronizaci nálezů zdroje
+  „cluster“, takže pro cluster, který backend hlásil jako `fresh`, zapsal pokrytí „Cluster inventory is off“ (`cluster_inventory_disabled`) — v UI se to ukázalo jako varování „Vulnerability scanning“ přes funkční inventář.
+  Opraveno v `orchestration@0f41682` (proměnná i na `scheduler`, dev i prod patch; na dev nasazeno `kubectl set env`, na produkci jen v gitu). **Ověřeno živě:** mezera zmizela z API i z UI, ale ne hned po nasazení — pětiminutové ticky `finding-sync-sources` hlásily `skipped` (batch pro tu hodinu už byl aplikovaný, `SourceRef` nese commit + hodinu), a mezera zmizela až při prvním ticku nové hodiny (07:00 UTC). Kdo to bude ověřovat, ať čeká na přelom hodiny.
+- ⚠️ **„Last seen“ u řádku workloadu v UI stárne, i když agent každou minutu potvrzuje beze změny** (ukazovalo „54m ago“ u běžících podů): je to čas posledního commitu, ne posledního potvrzení. Hlavička okna
+  („Complete as of 16s ago“) je správná. Neopraveno, kosmetické, ale může zmást.
+- ℹ️ Panel „Vulnerability scanning“ jmenuje 7 obrazů jako „cannot be scanned“ (`image_registry_not_registered`: `registry.k8s.io/pause`, `rancher/*`, `sencai-k8s-agent`), zatímco karta inventáře píše „0 cannot be scanned“.
+  Každá počítá něco jiného (digest v inventáři × registr připojený ke skeneru); v UI to z textu není poznat.
+
+**UI ověřeno v prohlížeči** (dev, disposable persona): seznam clusterů (chip „Fresh“, 3 nody, 1 685 podů), detail (karta inventáře: 1 684 workloadů, 2 284 kontejnerů, 7 obrazů, 4 602 nálezů s hinty high 2 / medium 33 / low 4 567,
+stav sedmi sekcí včetně „Argo CD: Not installed“) a okno „Browse inventory“ (záložky Issues, Workloads, Images, Namespaces, Nodes, Ingresses, RBAC, Argo CD; Workloads „Page 1 of 68 · 1684 rows“ s hledáním a filtrem příznaků).
+
+**Jak to zopakovat.** (1) Dočasný k3s na testovacím Hetzneru se štítkem `sencai-test`, `--kubelet-arg=max-pods=900` a `--kube-controller-manager-arg=node-cidr-mask-size=20`; **nejvýš ~900 podů na worker**. (2) Dev je za VPN:
+SSH reverzní tunel `-R 0.0.0.0:443:<dev ingress>:443` z vývojářského stroje a na Deploymentu agenta `hostAliases` pro `dev.sencai.space` na IP node s tunelem (agent připnutý `nodeSelector` na ten node).
+(3) Disposable persona a organizace (`sencai-e2e/helpers/persona.ts`), registrační token přes `POST /k8s-agent-registration-tokens`, `helm install` s `inventory.enabled=true`. (4) Po testu `helm uninstall`,
+smazání agenta, organizace i serverů u providera a kontrola, že projekt je prázdný (skill `cloud-live-test`).
+
 ## `imagePullPolicy: Always` — u pohyblivého tagu není volitelná (nález z 2026-08-09)
 
 Výchozí `image.tag` je `dev-latest`, tedy **pohyblivý** tag. S `IfNotPresent`

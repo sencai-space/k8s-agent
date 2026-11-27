@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Changed (read-only mirror note, 2026-11-27)
+- `README.md`: states that the repository is a read-only mirror (public text).
+
 ### Changed (public pull locations, 2026-11-27)
 - README, chart `image.repository` default and the flat manifest point to the public `ghcr.io/sencai-space/sencai-k8s-agent` and `oci://ghcr.io/sencai-space/helm/sencai-agent` instead of the private GitLab registry; no mention of the internal GitLab instance remains in the README, chart or manifest. The image is documented as public (no pull secret needed).
 

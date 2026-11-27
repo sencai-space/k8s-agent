@@ -1,5 +1,7 @@
 # k8s-agent — Sencai Kubernetes Fleet Agent (deployment artifacts)
 
+> **Read-only mirror.** This repository is a read-only mirror published for transparency; development happens elsewhere, so issues and pull requests opened here are not processed.
+
 Helm chart + flat-manifest deployment artifacts for the Sencai Kubernetes Fleet Agent (F2.AGT.10).
 
 > **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-deployment.yaml`) that deploy the already-built container image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go, `cmd/k8sagent/` — a separate build target/image from that repo's own host-fleet `sencai-agent` binary). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.

@@ -2,14 +2,14 @@
 # Override these values via --set or a custom values.yaml file.
 
 # The agent image is a SIGNED, VERSIONED release (sencai-agent's release.yml builds, pushes and signs
-# `ghcr.io/sencai-space/sencai-k8s-agent:<version>` with the same KMS key as the host agent; verify it with
+# `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<version>` with the same KMS key as the host agent; verify it with
 # `cosign verify --key cosign.pub <image>:<version>`, see the README, "Pinning the image"). There is no default tag:
 # the pod holds a cluster-wide read ClusterRole (and, with secretInjection, Secret write access in the opted-in
 # namespaces), so what it runs must be a version somebody chose. `image.tag` is REQUIRED (a chart published by this
 # repository's release workflow has the tag of its release already filled in). Pin by content as well with `digest`.
 # A moving tag (`dev-latest`, `prod-latest`) is still accepted for a throwaway cluster, with a warning in NOTES.txt.
 image:
-  repository: ghcr.io/sencai-space/sencai-k8s-agent
+  repository: registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent
   tag: ""
   # Optional. `sha256:<64 hex>`: when set the container runs
   # `<repository>@<digest>` and `tag` is ignored for pulling. Resolve it with

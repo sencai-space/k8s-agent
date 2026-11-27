@@ -20,7 +20,7 @@ skutečná Go binárka a její zdrojový kód žijí v sourozeneckém repu
 [`sencai-agent`](../sencai-agent) (má vlastní `go.mod`, `README.md`,
 `CLAUDE.md`). Tento repo pouze:
 
-1. Balí již vybuildovaný image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`
+1. Balí již vybuildovaný image `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:dev-latest`
    (publikovaný ze `sencai-agent`, `cmd/k8sagent/` — samostatná binárka od
    host-fleet `sencai-agent` image, viz „Nezaměňovat s `agent-gateway`" níže)
    do Helm chartu (`helm/sencai-agent/`).
@@ -300,12 +300,12 @@ round-trip při startu každého podu.
 ### Obraz agenta je verzovaný a podepsaný release, `image.tag` je povinný (VULN-13, 2026-11-17)
 
 Pod s clusterovým ClusterRole (a s `secretInjection` i zápisem do Secretů) musí spouštět build, který někdo vybral. Dřív měl chart výchozí `dev-latest` (pohyblivý tag, bez
-podpisu, bez cesty zpět). Dnes: `sencai-agent`'s `release.yml` při každém release staví, pushuje a **podepisuje** `ghcr.io/sencai-space/sencai-k8s-agent:<verze>` stejným KMS klíčem
+podpisu, bez cesty zpět). Dnes: `sencai-agent`'s `release.yml` při každém release staví, pushuje a **podepisuje** `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<verze>` stejným KMS klíčem
 jako hostového agenta (ověření: `cosign verify --key cosign.pub`, `sencai-agent/RELEASE.md`), `image.tag` nemá výchozí hodnotu (`required` v `sencai-agent.image`, chart 0.9.0), flat
 manifest nese neexistující placeholder, `image.pullPolicy` je `IfNotPresent` (neměnný tag). `image.digest` zůstává (`sha256:<64 hex>`, špatný tvar selže při renderu) a README doporučuje
 tag i digest zároveň. Pohyblivý tag se dál vyrenderuje (throwaway cluster), s varováním v `NOTES.txt`; chce `pullPolicy: Always`.
 
-Distribuce chartu: `release.yml` v tomto repozitáři (ruční dispatch) zabalí chart s tagem releasu doplněným jako výchozí a pošle ho do `oci://ghcr.io/sencai-space/helm/sencai-agent`.
+Distribuce chartu: `release.yml` v tomto repozitáři (ruční dispatch) zabalí chart s tagem releasu doplněným jako výchozí a pošle ho do `oci://registry.gitlab.livesystems.cz/sencai/k8s-agent/helm/sencai-agent`.
 **Chart není podepsaný** (KMS klíč lze použít jen z workflow repa `sencai-agent`, důvěra v GCP je vázaná na něj; přenést ji je lidský krok v GCP IAM). Chart neobsahuje binárku, spouští ten
 podepsaný obraz, který si zákazník ověří sám. `helm lint` při `required` selže jen jako INFO, gate je `helm template` (viz Gotchas).
 
@@ -343,7 +343,7 @@ k8s-agent/
 │   ├── sencai-agent-inventory-rbac.yaml              # volitelné, jednou (krok 3e): ClusterRole+binding cluster inventory, rbac blok zakomentovaný
 │   └── sencai-agent-secret-injection-admission.yaml  # volitelné, jednou, Kubernetes 1.30+
 ├── .github/workflows/ci.yml     # helm-lint job (helm lint + helm template render gate, viz „Tech stack → CI")
-├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-k8s-agent (F4.SECOPS.03)
+├── renovate.json                # Docker image tag tracking pro registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent (F4.SECOPS.03)
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -363,7 +363,7 @@ nebuilduje, jen se aplikuje na cluster.
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) **+** jen při zapnuté Secret Injection `Role`+`RoleBinding` v každém opt-in namespace a `ValidatingAdmissionPolicy` (viz sekce „Secret Injection" níže) |
 | Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress: DNS (53, scoped na in-cluster resolvery + link-local) + platformní API (port odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265. Od 2026-08-09 i ve flat manifestu; každý port validovaný, prázdné seznamy render odmítne (chart 0.6.0). |
 | Probes | `startupProbe` + `livenessProbe` `/healthz` a `readinessProbe` `/readyz` na portu `health` (8081) — agent je servíruje z `sencai-agent`'s `internal/k8s/health.go`. `startupProbe` (od 2026-10-26, chart 0.7.2) dává kontejneru až 5 minut na první odpověď, než se začne liveness; timeouty probes jsou 10 s (dřív 5 s) kvůli studenému startu vytížené VM |
-| Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/` + `Dockerfile.k8sagent`, ne odsud; `publish-dev` job v `sencai-agent/.github/workflows/ci.yml` staví oba images jedním během) |
+| Image | `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/` + `Dockerfile.k8sagent`, ne odsud; `publish-dev` job v `sencai-agent/.github/workflows/ci.yml` staví oba images jedním během) |
 | `imagePullPolicy` | `Always` v chartu i flat manifestu — **povinné, dokud je tag pohyblivý**, viz sekce „`imagePullPolicy: Always`" níže |
 | CI | GitHub Actions, `.github/workflows/ci.yml`, job `helm-lint` (helm v3.14.0 přes `azure/setup-helm@v4`). **Trigger je jen push do `dev`, žádný `pull_request`** — PR tedy neproběhne CI vůbec. Krok „Validate manifests" je `find ./manifest -name "*.yaml" -exec echo` — vypíše jména souborů a **nic netvrdí**, selhat nemůže (ponecháno tak, mimo scope opravy níže). ⚠️ **`helm lint` sám o sobě neselhává na chybách renderu** (viz Gotchas) — od 2026-09-01 proto job navíc obsahuje krok „Helm template (render gate)", který skutečnou bránu tvoří: `helm template ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml`. `ci/lint-values.yaml` dodává placeholdery jen pro `sencai.registrationToken`/`sencai.clusterName` (jediná dvě pole bez bezpečného defaultu), zbytek jsou reálné defaulty z `values.yaml` — ověřeno lokálně helm v3.14.0 (stejná verze jako CI): projde čistě na nezměněném chartu, selže se stejnou hláškou jako produkční SEC-265 regrese při simulaci prázdného `kubeApiServer.ports` |
 

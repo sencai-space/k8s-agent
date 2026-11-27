@@ -29,8 +29,9 @@ helm install sencai-agent ./helm/sencai-agent \
 > step.** It was misleading in two ways. It was a no-op for the very command
 > that followed it — that command installs from the local path
 > `./helm/sencai-agent`, not from a repo alias — and **nothing in this
-> repository ever packages or publishes a chart**: `ci.yml` runs `helm lint`
-> and nothing else, and there is no release workflow. Whether
+> repository ever packages or publishes a chart**: the CI job
+> then ran `helm lint` and nothing else, and there was no release job (since VULN-13 the manual
+> `release-chart` job in `.gitlab-ci.yml` does package and push the chart, see "Pinning the image"). Whether
 > `charts.sencai.space` resolves at all was **not verified** (no network
 > access during this doc pass); treat it as non-existent until someone
 > confirms otherwise.
@@ -384,7 +385,7 @@ deployed and `kubectl rollout status` still reports success. This cost a debuggi
 The agent pod holds a cluster-wide read ClusterRole (and, with `secretInjection`, write access to Secrets in the namespaces you opted in), so it must run a build somebody
 chose. Since VULN-13 there is **no default `image.tag`**: the chart refuses to render without one, and the flat manifest ships a placeholder that does not exist. What to use:
 
-1. **A released, signed version.** Every release of `sencai-agent` (`release.yml`) also builds, pushes and signs `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<version>` with the same
+1. **A released, signed version.** Every release of `sencai-agent` (its release pipeline, `.gitlab/ci/release.yml`) also builds, pushes and signs `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<version>` with the same
    KMS key as the host agent. Verify it with the release's `cosign.pub` (the same one the host agent pins and `install.sh` uses, see `sencai-agent/RELEASE.md`, section 3):
 
    ```bash
@@ -397,9 +398,9 @@ chose. Since VULN-13 there is **no default `image.tag`**: the chart refuses to r
    ```
 
    With the digest the container runs `<repository>@<digest>` and the tag is only a label. The image is private (an `imagePullSecret` is needed, chart value `imagePullSecrets`).
-2. **The packaged chart.** This repository's `release.yml` (manual dispatch) packages the chart with the image tag of a release filled in and pushes it to
+2. **The packaged chart.** This repository's manual `release-chart` job (`.gitlab-ci.yml`, web pipeline with the variables `IMAGE_TAG` and `CHART_VERSION`) packages the chart with the image tag of a release filled in and pushes it to
    `oci://registry.gitlab.livesystems.cz/sencai/k8s-agent/helm/sencai-agent` (`helm pull oci://registry.gitlab.livesystems.cz/sencai/k8s-agent/helm/sencai-agent --version <chart version>`). The chart is **not signed** with the KMS key:
-   the GCP trust that lets a workflow use it is bound to the `sencai-agent` repository (an owner step). The chart holds no binary; what it starts is the image above, which you verify yourself.
+   the GCP trust that lets a pipeline use it is bound to the `sencai-agent` project (an owner step). The image and the chart live in private GitLab registry projects, so a customer cannot pull them anonymously yet; whether to publish them (public project) or host them elsewhere is waiting for an owner decision. The chart holds no binary; what it starts is the image above, which you verify yourself.
 3. **A moving tag** (`dev-latest`, `prod-latest`, `prod-<commit sha>`) only on a throwaway cluster: unreviewed and unsigned, and `helm install` warns about it.
 
 
@@ -609,12 +610,12 @@ namespaces. Revoke the injections in the platform first if they should go.
 
 After uninstalling, the cluster record in the Sencai dashboard will transition to `disconnected` status on the next heartbeat timeout. Use the **Disconnect** button in the dashboard to remove it from the fleet immediately.
 
-## GitHub Overview
+## CI and image overview
 
 [![pipeline](https://gitlab.livesystems.cz/sencai/k8s-agent/badges/dev/pipeline.svg)](https://gitlab.livesystems.cz/sencai/k8s-agent/-/pipelines)
 
 | | |
 |---|---|
-| **CI/CD** | GitHub Actions `ci.yml`, push to `dev` only (**no `pull_request` trigger** — a PR gets no CI at all). One `helm-lint` job: `helm lint ./helm/sencai-agent` via `azure/setup-helm@v4` (Helm v3.14.0), then a "Validate manifests" step that is `find ./manifest -name "*.yaml" -exec echo` — it prints filenames and **asserts nothing**; it cannot fail. Combined with `helm lint` not failing on render errors (see Troubleshooting), this job is far weaker than its name suggests. No image build/push step — this repo has no image of its own to publish. |
-| **Security** | Chart hardens the Deployment: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Repo-level Dependency Audit / Gitleaks workflows may currently be failing org-wide for unrelated billing/licensing reasons (see monorepo `CLAUDE.md` known issues) — out of scope for this doc pass. |
+| **CI/CD** | GitLab CI (`.gitlab-ci.yml`, shared templates `base` + `security` from `sencai/ci-templates`; runner `sencai-p620`). Job `helm-lint` runs on pushes to `dev`/`main`/`master` and on merge requests: `helm lint`, `helm template` render gates (including the `image.tag`-is-required check and the Secret Injection and traffic-switch renders with a set of must-fail inputs), `scripts/check-inventory.sh` and `scripts/validate-manifests.sh` (kubeconform over `manifest/`, offline). `helm lint` alone does not fail on render errors (see Troubleshooting), so the `helm template` steps are the real gate. Gitleaks runs on every pipeline, `gitleaks-history` and `trivy-fs` nightly (04:00-05:30 Europe/Prague). The manual `release-chart` job packages and pushes the chart; no image is built here. |
+| **Security** | Chart hardens the Deployment: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Secret and filesystem scans come from the shared GitLab CI templates (see CI/CD above); dependency updates arrive as Renovate merge requests (`renovate.json`). |
 | **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent`) points to the image built (`cmd/k8sagent/`, `Dockerfile.k8sagent`) and published by the sibling `sencai-agent` repo. |

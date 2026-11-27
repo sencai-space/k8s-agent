@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Changed (documentation after the GitLab migration, 2026-11-27)
+- Documentation: removed the leftovers of GitHub Actions and ghcr.io after the move to GitLab (CI description, `release-chart` job, image and chart location, note that the artefacts live in private GitLab registry projects) and fixed the stale references.
+
 ### Added (F6.FLEET.05, 2026-11-27: the cluster inventory measured on a real cluster)
 - `CLAUDE.md`: a new section with the first run of the real agent against the deployed dev backend and UI (temporary k3s v1.37.2 on Hetzner, 3 000 pods in 600 workloads, then 1 684 workloads): snapshot size, chunks, cycle time and agent memory per
   load step, the SEC-259 boundary as observed (the agent's ServiceAccount can `list`/`watch` pods but not `get`, and none of the canary env, args, annotation or label values reached any of the 1 684 stored workload rows), the limits of the

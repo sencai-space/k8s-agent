@@ -8,6 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Added (F6.FLEET.05, 2026-11-27: the cluster inventory measured on a real cluster)
+- `CLAUDE.md`: a new section with the first run of the real agent against the deployed dev backend and UI (temporary k3s v1.37.2 on Hetzner, 3 000 pods in 600 workloads, then 1 684 workloads): snapshot size, chunks, cycle time and agent memory per
+  load step, the SEC-259 boundary as observed (the agent's ServiceAccount can `list`/`watch` pods but not `get`, and none of the canary env, args, annotation or label values reached any of the 1 684 stored workload rows), the limits of the
+  cluster itself (a Linux bridge allows 1 023 pods per node) and how to repeat it. No chart or agent change.
+- Found by the same run and fixed in `orchestration@0f41682`: the `scheduler` Deployment did not carry `K8S_INVENTORY_ENABLED`, so the findings sync reported a working inventory as "Cluster inventory is off".
+
 ### Fixed (CLOUD-36 independent review, 2026-11-21)
 - **M4: a ValidatingAdmissionPolicy limits the agent to changing weights** of the allowlisted TraefikServices (`templates/traffic-admissionpolicy.yaml`, `trafficSwitch.admissionPolicy.mode` auto | required | off, default auto, needs Kubernetes 1.30+). RBAC can allow `update` on a named object but not say which fields; without the policy a compromised agent token could rewrite the whole spec (point it at any Service). The policy compares the service names, kinds, ports, schemes, strategy, sticky, health-check and forwarding fields and refuses a mirroring spec; a field a future Traefik CRD adds is not covered.
 - The Role now grants `list` on `endpointslices` instead of `get` on `endpoints` (agent change L4). An agent older than this release still reads Endpoints and fails the check on the new Role: upgrade chart and image together.

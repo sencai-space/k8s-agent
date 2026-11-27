@@ -1,0 +1,126 @@
+# Pipeline repozitáře. Logika je ve sdílených šablonách: https://gitlab.livesystems.cz/sencai/ci-templates
+include:
+  - project: sencai/ci-templates
+    ref: main
+    file:
+      - /templates/base.yml
+      - /templates/security.yml
+
+.helm-base:
+  image:
+    name: bash:5.2
+    entrypoint: [""]
+  variables:
+    HELM_VERSION: v3.14.0
+    KUBECONFORM_VERSION: v0.6.7
+  before_script:
+    - apk add --no-cache bash curl git python3 py3-pip py3-yaml docker-cli >/dev/null
+    - curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar -xz -C /tmp && mv /tmp/linux-amd64/helm /usr/local/bin/helm
+    - curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" | tar -xz -C /usr/local/bin kubeconform
+    - helm version --short
+
+helm-lint:
+  extends: [.helm-base, .rules-push-or-mr]
+  stage: test
+  script:
+    # Helm lint (style only)
+    - |
+      helm lint ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml
+    # Helm template (render gate)
+    - |
+      helm template ci ./helm/sencai-agent -f ./helm/sencai-agent/ci/lint-values.yaml > /dev/null
+    # Helm template — image.tag is required (VULN-13)
+    - |
+      set -euo pipefail
+      chart=./helm/sencai-agent
+      if helm template ci $chart --set sencai.registrationToken=x --set sencai.clusterName=y > /tmp/notag.out 2>&1; then
+        echo "::error::the chart rendered without image.tag"; exit 1
+      fi
+      grep -q "image.tag is required" /tmp/notag.out
+    # Helm template — Secret Injection on (render gate)
+    - |
+      set -euo pipefail
+      chart=./helm/sencai-agent
+      base="-f $chart/ci/lint-values.yaml -f $chart/ci/secret-injection-values.yaml"
+      vap="--api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy"
+      helm template ci $chart $base $vap > /tmp/si.yaml
+      test "$(grep -c '^kind: Role$' /tmp/si.yaml)" -ge 3
+      grep -q '^kind: ValidatingAdmissionPolicy$' /tmp/si.yaml
+      grep -q 'SENCAI_SECRET_INJECTION_NAMESPACES: "app-a,app-b"' /tmp/si.yaml
+      must_fail() {
+        if helm template ci $chart $base "$@" > /dev/null 2>&1; then
+          echo "::error::render accepted what it must refuse: $*"
+          exit 1
+        fi
+      }
+      must_fail --set 'secretInjection.namespaces[0]=kube-system'
+      must_fail --set 'secretInjection.namespaces[0]=sencai-system'
+      must_fail --set 'secretInjection.namespaces[0]=app-a'
+      must_fail --set 'secretInjection.namespaces[0]=Not_A_Namespace'
+      must_fail --set secretInjection.enabled=false
+      must_fail --set-string secretInjection.enabled=true
+      must_fail --set secretInjection.admissionPolicy.mode=required
+      must_fail --set secretInjection.admissionPolicy.mode=sometimes
+      must_fail --set 'secretInjection.namespaces[0]=ns-a' --set 'secretInjection.namespaces[1]=ns-a'
+      must_fail --set 'secretInjection.namespaces={}'
+      # one over the 50-entry cap the backend enforces on the capability list the agent reports
+      over=""; for i in $(seq 1 51); do over="$over --set secretInjection.namespaces[$((i-1))]=ns-$i"; done
+      must_fail $over
+    # Helm template - traffic switching on (render gate)
+    - |
+      set -euo pipefail
+      chart=./helm/sencai-agent
+      base="-f $chart/ci/lint-values.yaml -f $chart/ci/traffic-values.yaml"
+      helm template ci $chart $base > /tmp/traffic.yaml
+      grep -q 'SENCAI_TRAFFIC_ALLOW: "blog/TraefikService/site,shop/TraefikService/api,shop/TraefikService/web"' /tmp/traffic.yaml
+      grep -q 'resourceNames: \["api","web"\]' /tmp/traffic.yaml
+      grep -q 'resourceNames: \["site"\]' /tmp/traffic.yaml
+      ! grep -q 'traefikservices' <(helm template ci $chart -f $chart/ci/lint-values.yaml)
+      # no ClusterRole may grant traefikservices, and the verbs stay get/update
+      ! grep -B3 -A6 'traefikservices' /tmp/traffic.yaml | grep -E 'patch|create|delete|list|watch|\*'
+      must_fail() {
+        if helm template ci $chart $base "$@" > /dev/null 2>&1; then
+          echo "::error::render accepted what it must refuse: $*"
+          exit 1
+        fi
+      }
+      must_fail --set 'trafficSwitch.objects[0].namespace=kube-system'
+      must_fail --set 'trafficSwitch.objects[0].namespace=sencai-system'
+      must_fail --set 'trafficSwitch.objects[0].name=Not_A_Name'
+      must_fail --set trafficSwitch.enabled=false
+      must_fail --set-string trafficSwitch.enabled=true
+      must_fail --set 'trafficSwitch.objects={}'
+      must_fail --set 'trafficSwitch.objects[3].namespace=shop' --set 'trafficSwitch.objects[3].name=api'
+    # Cluster inventory - render gate and chart/manifest parity
+    - |
+      scripts/check-inventory.sh
+    # Validate flat manifests (kubeconform, offline)
+    - |
+      scripts/validate-manifests.sh
+
+# Vydání chartu (dříve release.yml): ruční pipeline s proměnnými IMAGE_TAG a CHART_VERSION.
+# Chart se publikuje jako OCI do registry projektu: oci://$CI_REGISTRY_IMAGE/helm
+# Image agenta se staví v projektu sencai/sencai-agent (registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent).
+release-chart:
+  extends: [.helm-base]
+  stage: build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $IMAGE_TAG && $CHART_VERSION
+      when: manual
+  variables:
+    K8S_AGENT_IMAGE: registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent
+  script:
+    - |
+      [[ "$IMAGE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "image_tag musí být vydaná verze vX.Y.Z[-prerelease]"; exit 1; }
+      [[ "$CHART_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "chart_version musí být X.Y.Z[-prerelease]"; exit 1; }
+    - echo "$CI_REGISTRY_PASSWORD" | helm registry login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker manifest inspect "$K8S_AGENT_IMAGE:${IMAGE_TAG}" > /dev/null
+    - |
+      set -euo pipefail
+      cp -r helm/sencai-agent /tmp/chart
+      sed -i "s|^  tag: \"\"|  tag: ${IMAGE_TAG}|" /tmp/chart/values.yaml
+      grep -q "^  tag: ${IMAGE_TAG}$" /tmp/chart/values.yaml
+      helm template rel /tmp/chart --set sencai.registrationToken=ci --set sencai.clusterName=ci | grep -q "sencai-k8s-agent:${IMAGE_TAG}"
+      helm package /tmp/chart --version "${CHART_VERSION}" --app-version "${IMAGE_TAG}" --destination /tmp/out
+      helm push "/tmp/out/sencai-agent-${CHART_VERSION}.tgz" "oci://$CI_REGISTRY_IMAGE/helm"

@@ -2,7 +2,7 @@
 
 Helm chart + flat-manifest deployment artifacts for the Sencai Kubernetes Fleet Agent (F2.AGT.10).
 
-> **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-deployment.yaml`) that deploy the already-built container image `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go, `cmd/k8sagent/` — a separate build target/image from that repo's own host-fleet `sencai-agent` binary). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.
+> **This repo ships NO application source code.** There is no `go.mod`, no `package.json`, no `Dockerfile` here — only a Helm chart (`helm/sencai-agent/`) and a single-file flat manifest (`manifest/sencai-agent-deployment.yaml`) that deploy the already-built container image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`. The agent binary and its source live in the sibling repo **[`sencai-agent`](../sencai-agent)** (Go, `cmd/k8sagent/` — a separate build target/image from that repo's own host-fleet `sencai-agent` binary). The counterpart on the control-plane side is **`agent-gateway`** (Go, C2 brána, port 4400, WS + REST) — see its own README/CLAUDE.md for the fleet C2 protocol. This repo's name is easy to misread as "the agent code" — it is not; it is purely the Kubernetes-side deployment packaging for that agent.
 
 ## Overview
 
@@ -30,8 +30,8 @@ helm install sencai-agent ./helm/sencai-agent \
 > that followed it — that command installs from the local path
 > `./helm/sencai-agent`, not from a repo alias — and **nothing in this
 > repository ever packages or publishes a chart**: the CI job
-> then ran `helm lint` and nothing else, and there was no release job (since VULN-13 the manual
-> `release-chart` job in `.gitlab-ci.yml` does package and push the chart, see "Pinning the image"). Whether
+> then ran `helm lint` and nothing else, and there was no release job (since VULN-13 a release job
+> packages and pushes the chart, see "Pinning the image"). Whether
 > `charts.sencai.space` resolves at all was **not verified** (no network
 > access during this doc pass); treat it as non-existent until someone
 > confirms otherwise.
@@ -345,7 +345,7 @@ A partially-written Secret (only one of the two keys present) is treated as
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `image.repository` | Agent container image | `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent` |
+| `image.repository` | Agent container image | `ghcr.io/sencai-space/sencai-k8s-agent` |
 | `image.tag` | **Required.** A released, signed version such as `v0.3.9` — see "Pinning the image" | `""` |
 | `image.digest` | Optional `sha256:<64 hex>`; when set the container runs `<repository>@<digest>` and `image.tag` is not used to pull | `""` |
 | `image.pullPolicy` | `IfNotPresent` for a released tag; `Always` if you run a moving tag — see below | `IfNotPresent` |
@@ -385,27 +385,27 @@ deployed and `kubectl rollout status` still reports success. This cost a debuggi
 The agent pod holds a cluster-wide read ClusterRole (and, with `secretInjection`, write access to Secrets in the namespaces you opted in), so it must run a build somebody
 chose. Since VULN-13 there is **no default `image.tag`**: the chart refuses to render without one, and the flat manifest ships a placeholder that does not exist. What to use:
 
-1. **A released, signed version.** Every release of `sencai-agent` (its release pipeline, `.gitlab/ci/release.yml`) also builds, pushes and signs `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<version>` with the same
+1. **A released, signed version.** Every release of `sencai-agent` (its release pipeline) also publishes and signs `ghcr.io/sencai-space/sencai-k8s-agent:<version>` with the same
    KMS key as the host agent. Verify it with the release's `cosign.pub` (the same one the host agent pins and `install.sh` uses, see `sencai-agent/RELEASE.md`, section 3):
 
    ```bash
-   cosign verify --key cosign.pub registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:v0.3.9
-   docker buildx imagetools inspect registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:v0.3.9 | sed -n 's/^Digest: *//p'   # the digest of what you just verified
+   cosign verify --key cosign.pub ghcr.io/sencai-space/sencai-k8s-agent:v0.3.9
+   docker buildx imagetools inspect ghcr.io/sencai-space/sencai-k8s-agent:v0.3.9 | sed -n 's/^Digest: *//p'   # the digest of what you just verified
    helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
      --set image.tag=v0.3.9 \
      --set image.digest=sha256:<64 hex> \
      ...
    ```
 
-   With the digest the container runs `<repository>@<digest>` and the tag is only a label. The image is private (an `imagePullSecret` is needed, chart value `imagePullSecrets`).
-2. **The packaged chart.** This repository's manual `release-chart` job (`.gitlab-ci.yml`, web pipeline with the variables `IMAGE_TAG` and `CHART_VERSION`) packages the chart with the image tag of a release filled in and pushes it to
-   `oci://registry.gitlab.livesystems.cz/sencai/k8s-agent/helm/sencai-agent` (`helm pull oci://registry.gitlab.livesystems.cz/sencai/k8s-agent/helm/sencai-agent --version <chart version>`). The chart is **not signed** with the KMS key:
-   the GCP trust that lets a pipeline use it is bound to the `sencai-agent` project (an owner step). The image and the chart live in private GitLab registry projects, so a customer cannot pull them anonymously yet; whether to publish them (public project) or host them elsewhere is waiting for an owner decision. The chart holds no binary; what it starts is the image above, which you verify yourself.
+   With the digest the container runs `<repository>@<digest>` and the tag is only a label. The image is public on `ghcr.io` (anonymous pull, measured 2026-11-27); an `imagePullSecret` (chart value `imagePullSecrets`) is only needed if you mirror it into a private registry.
+2. **The packaged chart.** A release job of this repository packages the chart with the image tag of a release filled in and publishes it to
+   `oci://ghcr.io/sencai-space/helm/sencai-agent` (`helm pull oci://ghcr.io/sencai-space/helm/sencai-agent --version <chart version>`). The chart is **not signed** with the KMS key:
+   the GCP trust that lets a pipeline use it is bound to the `sencai-agent` project (an owner step). The chart holds no binary; what it starts is the image above, which you verify yourself.
 3. **A moving tag** (`dev-latest`, `prod-latest`, `prod-<commit sha>`) only on a throwaway cluster: unreviewed and unsigned, and `helm install` warns about it.
 
 
 For the flat manifest, replace the `image:` line with
-`registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent@sha256:<64 hex>`. A malformed
+`ghcr.io/sencai-space/sencai-k8s-agent@sha256:<64 hex>`. A malformed
 `image.digest` is refused at render time. The right fix, a signed and
 versioned tag, has to be published from `sencai-agent` first.
 
@@ -612,10 +612,8 @@ After uninstalling, the cluster record in the Sencai dashboard will transition t
 
 ## CI and image overview
 
-[![pipeline](https://gitlab.livesystems.cz/sencai/k8s-agent/badges/dev/pipeline.svg)](https://gitlab.livesystems.cz/sencai/k8s-agent/-/pipelines)
-
 | | |
 |---|---|
-| **CI/CD** | GitLab CI (`.gitlab-ci.yml`, shared templates `base` + `security` from `sencai/ci-templates`; runner `sencai-p620`). Job `helm-lint` runs on pushes to `dev`/`main`/`master` and on merge requests: `helm lint`, `helm template` render gates (including the `image.tag`-is-required check and the Secret Injection and traffic-switch renders with a set of must-fail inputs), `scripts/check-inventory.sh` and `scripts/validate-manifests.sh` (kubeconform over `manifest/`, offline). `helm lint` alone does not fail on render errors (see Troubleshooting), so the `helm template` steps are the real gate. Gitleaks runs on every pipeline, `gitleaks-history` and `trivy-fs` nightly (04:00-05:30 Europe/Prague). The manual `release-chart` job packages and pushes the chart; no image is built here. |
-| **Security** | Chart hardens the Deployment: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Secret and filesystem scans come from the shared GitLab CI templates (see CI/CD above); dependency updates arrive as Renovate merge requests (`renovate.json`). |
-| **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent`) points to the image built (`cmd/k8sagent/`, `Dockerfile.k8sagent`) and published by the sibling `sencai-agent` repo. |
+| **CI/CD** | A private CI pipeline (`.gitlab-ci.yml`). Job `helm-lint` runs on pushes to `dev`/`main`/`master` and on merge requests: `helm lint`, `helm template` render gates (including the `image.tag`-is-required check and the Secret Injection and traffic-switch renders with a set of must-fail inputs), `scripts/check-inventory.sh` and `scripts/validate-manifests.sh` (kubeconform over `manifest/`, offline). `helm lint` alone does not fail on render errors (see Troubleshooting), so the `helm template` steps are the real gate. Gitleaks runs on every pipeline, `gitleaks-history` and `trivy-fs` nightly (04:00-05:30 Europe/Prague). A manual release job packages and publishes the chart; no image is built here. |
+| **Security** | Chart hardens the Deployment: non-root UID 1000, read-only rootfs, `allowPrivilegeEscalation: false`, all capabilities dropped, seccomp `RuntimeDefault`, no host PID/network/IPC, default-deny egress NetworkPolicy (SEC-265), narrowed ClusterRole verbs (SEC-259). Secret and filesystem scans come from the shared CI templates (see CI/CD above); dependency updates arrive as Renovate pull requests (`renovate.json`). |
+| **Image** | No runtime image built or published from this repo. The chart's `image.repository` default (`ghcr.io/sencai-space/sencai-k8s-agent`) points to the image built (`cmd/k8sagent/`, `Dockerfile.k8sagent`) and published by the sibling `sencai-agent` repo. |

@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Changed (public pull locations, 2026-11-27)
+- README, chart `image.repository` default and the flat manifest point to the public `ghcr.io/sencai-space/sencai-k8s-agent` and `oci://ghcr.io/sencai-space/helm/sencai-agent` instead of the private GitLab registry; no mention of the internal GitLab instance remains in the README, chart or manifest. The image is documented as public (no pull secret needed).
+
 ### Changed (documentation after the GitLab migration, 2026-11-27)
 - Documentation: removed the leftovers of GitHub Actions and ghcr.io after the move to GitLab (CI description, `release-chart` job, image and chart location, note that the artefacts live in private GitLab registry projects) and fixed the stale references.
 

@@ -24,12 +24,13 @@
 #      http://sencai-backend.sencai.svc.cluster.local:8080 and therefore
 #      needs 8080 there, not 443.
 #
-#   3c. Create an image pull secret, and add it to the Deployment below.
-#      The image lives in a PRIVATE registry (measured 2026-09-11: an
-#      anonymous ghcr.io token request for sencai-space/sencai-k8s-agent
-#      returns 401), so without this `kubectl apply` succeeds and the pod
-#      then sits in ImagePullBackOff — a failure that looks like a broken
-#      manifest and is not one.
+#   3c. Only if you mirror the image into a PRIVATE registry: create an image
+#      pull secret, and add it to the Deployment below. The image on
+#      ghcr.io/sencai-space/sencai-k8s-agent is public (anonymous pull
+#      measured 2026-11-27), so with the default image no pull secret is
+#      needed. Against a private mirror, without this `kubectl apply`
+#      succeeds and the pod then sits in ImagePullBackOff — a failure that
+#      looks like a broken manifest and is not one.
 #
 #      kubectl create secret docker-registry sencai-agent-pull \
 #        --docker-server=ghcr.io \
@@ -435,12 +436,12 @@ spec:
         - name: sencai-agent
           # REPLACE the tag below with a released, signed version of this image before applying (the file ships with a
           # placeholder that does not exist, so applying it unedited fails to pull instead of running an unreviewed build):
-          #   cosign verify --key cosign.pub registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:v0.3.9      (see the README, "Pinning the image")
+          #   cosign verify --key cosign.pub ghcr.io/sencai-space/sencai-k8s-agent:v0.3.9      (see the README, "Pinning the image")
           # and for anything beyond a throwaway cluster pin it by content as well:
-          #   image: registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent@sha256:<64 hex>
-          # (resolve it with: docker buildx imagetools inspect registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<version>).
+          #   image: ghcr.io/sencai-space/sencai-k8s-agent@sha256:<64 hex>
+          # (resolve it with: docker buildx imagetools inspect ghcr.io/sencai-space/sencai-k8s-agent:<version>).
           # The Helm chart does this from `image.tag` and `image.digest`.
-          image: registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:v0.0.0-REPLACE-WITH-A-SIGNED-RELEASE
+          image: ghcr.io/sencai-space/sencai-k8s-agent:v0.0.0-REPLACE-WITH-A-SIGNED-RELEASE
           # IfNotPresent: a released version tag is immutable, so a node may keep what it pulled. If you put a MOVING tag here
           # (dev-latest, a throwaway cluster only) change this to Always, otherwise the node keeps the first image it ever pulled and a
           # rollout "succeeds" without deploying anything (found 2026-08-09).

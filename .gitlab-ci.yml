@@ -105,7 +105,7 @@ release-chart:
   extends: [.helm-base]
   stage: build
   rules:
-    - if: $CI_PIPELINE_SOURCE == "web" && $IMAGE_TAG && $CHART_VERSION
+    - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $IMAGE_TAG && $CHART_VERSION
       when: manual
   variables:
     K8S_AGENT_IMAGE: $CI_REGISTRY/sencai/sencai-agent/sencai-k8s-agent

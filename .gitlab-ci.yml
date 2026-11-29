@@ -108,13 +108,13 @@ release-chart:
     - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $IMAGE_TAG && $CHART_VERSION
       when: manual
   variables:
-    K8S_AGENT_IMAGE: $CI_REGISTRY/sencai/sencai-agent/sencai-k8s-agent
+    K8S_AGENT_IMAGE: ghcr.io/sencai-space/sencai-k8s-agent
   script:
     - |
       [[ "$IMAGE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "image_tag musí být vydaná verze vX.Y.Z[-prerelease]"; exit 1; }
       [[ "$CHART_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "chart_version musí být X.Y.Z[-prerelease]"; exit 1; }
     - echo "$CI_REGISTRY_PASSWORD" | helm registry login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
-    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    # Image musí existovat tam, odkud ho zákazník tahá (veřejný ghcr); job token tohoto projektu cizí registry číst nesmí.
     - docker manifest inspect "$K8S_AGENT_IMAGE:${IMAGE_TAG}" > /dev/null
     - |
       set -euo pipefail

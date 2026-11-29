@@ -8,6 +8,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-11-29
+
+Chart published on the public registry `oci://ghcr.io/sencai-space/helm/sencai-agent` with the agent image `v0.3.13` as the default tag. Contents since 0.10.1: everything listed below.
+
 ### Changed (2026-11-29)
 - `release-chart` also pushes the chart to the public `oci://ghcr.io/sencai-space/helm/sencai-agent` (CI variables `GHCR_USERNAME`, `GHCR_TOKEN`, protected); without the token the job says so in its log and publishes to the project registry only.
 

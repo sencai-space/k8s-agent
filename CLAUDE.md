@@ -20,7 +20,7 @@ skutečná Go binárka a její zdrojový kód žijí v sourozeneckém repu
 [`sencai-agent`](../sencai-agent) (má vlastní `go.mod`, `README.md`,
 `CLAUDE.md`). Tento repo pouze:
 
-1. Balí již vybuildovaný image `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:dev-latest`
+1. Balí již vybuildovaný image `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest`
    (publikovaný ze `sencai-agent`, `cmd/k8sagent/` — samostatná binárka od
    host-fleet `sencai-agent` image, viz „Nezaměňovat s `agent-gateway`" níže)
    do Helm chartu (`helm/sencai-agent/`).
@@ -300,14 +300,14 @@ round-trip při startu každého podu.
 ### Obraz agenta je verzovaný a podepsaný release, `image.tag` je povinný (VULN-13, 2026-11-17)
 
 Pod s clusterovým ClusterRole (a s `secretInjection` i zápisem do Secretů) musí spouštět build, který někdo vybral. Dřív měl chart výchozí `dev-latest` (pohyblivý tag, bez
-podpisu, bez cesty zpět). Dnes: release pipeline `sencai-agent` (`.gitlab/ci/release.yml`) při každém release staví, pushuje a **podepisuje** `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:<verze>` stejným KMS klíčem
+podpisu, bez cesty zpět). Dnes: release pipeline `sencai-agent` (`.gitlab/ci/release.yml`) při každém release staví, pushuje a **podepisuje** `ghcr.io/sencai-space/sencai-k8s-agent:<verze>` stejným KMS klíčem
 jako hostového agenta (ověření: `cosign verify --key cosign.pub`, `sencai-agent/RELEASE.md`), `image.tag` nemá výchozí hodnotu (`required` v `sencai-agent.image`, chart 0.9.0), flat
 manifest nese neexistující placeholder, `image.pullPolicy` je `IfNotPresent` (neměnný tag). `image.digest` zůstává (`sha256:<64 hex>`, špatný tvar selže při renderu) a README doporučuje
 tag i digest zároveň. Pohyblivý tag se dál vyrenderuje (throwaway cluster), s varováním v `NOTES.txt`; chce `pullPolicy: Always`.
 
-Distribuce chartu: job `release-chart` v `.gitlab-ci.yml` tohoto repozitáře (ruční webová pipeline s `IMAGE_TAG` a `CHART_VERSION`) zabalí chart s tagem releasu doplněným jako výchozí a pošle ho do `oci://registry.gitlab.livesystems.cz/sencai/k8s-agent/helm/sencai-agent`.
+Distribuce chartu: job `release-chart` v `.gitlab-ci.yml` tohoto repozitáře (ruční webová pipeline s `IMAGE_TAG` a `CHART_VERSION`) zabalí chart s tagem releasu doplněným jako výchozí a pošle ho do `oci://ghcr.io/sencai-space/helm/sencai-agent`.
 **Chart není podepsaný** (KMS klíč lze použít jen z release pipeline repa `sencai-agent`, důvěra v GCP je vázaná na něj; přenést ji je lidský krok v GCP IAM).
-Image `sencai-k8s-agent` i chart jsou zákaznické artefakty, ale leží v **soukromých** projektech GitLab registry (zákazník je bez přihlášení nestáhne); zda je zveřejnit (veřejný projekt), nebo hostovat jinde, čeká na rozhodnutí majitele. Chart neobsahuje binárku, spouští ten
+Image `sencai-k8s-agent` i chart jsou zákaznické artefakty a jsou veřejné na ghcr.io; kopii z CI vytváří release pipeline `sencai-agent` (image, `cosign copy`) a job `release-chart` (chart). Chart neobsahuje binárku, spouští ten
 podepsaný obraz, který si zákazník ověří sám. `helm lint` při `required` selže jen jako INFO, gate je `helm template` (viz Gotchas).
 
 ---
@@ -343,8 +343,8 @@ k8s-agent/
 │   ├── sencai-agent-secret-injection-rbac.yaml       # volitelné, per namespace přes sed (krok 3d v hlavičce deploymentu)
 │   ├── sencai-agent-inventory-rbac.yaml              # volitelné, jednou (krok 3e): ClusterRole+binding cluster inventory, rbac blok zakomentovaný
 │   └── sencai-agent-secret-injection-admission.yaml  # volitelné, jednou, Kubernetes 1.30+
-├── .gitlab-ci.yml               # helm-lint job (helm lint + render gates + kubeconform, viz „Tech stack → CI") a ruční release-chart; sdílené šablony ze `sencai/ci-templates`
-├── renovate.json                # Docker image tag tracking pro registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent (F4.SECOPS.03)
+├── .gitlab-ci.yml               # helm-lint job (helm lint + render gates + kubeconform, viz „Tech stack → CI") a ruční release-chart
+├── renovate.json                # Docker image tag tracking pro ghcr.io/sencai-space/sencai-k8s-agent (F4.SECOPS.03)
 ├── CHANGELOG.md
 └── README.md
 ```
@@ -364,9 +364,9 @@ nebuilduje, jen se aplikuje na cluster.
 | RBAC | `ClusterRole` + `ClusterRoleBinding` (read-only na `nodes`/`pods`/`namespaces`, SEC-259 — `services`/`deployments`/`daemonsets` odstraněny 2026-08-08 jako nepoužívaná) **+** namespace-scoped `Role`+`RoleBinding` (get/update/create na jeden jménem omezený identity Secret, viz sekce „Perzistence identity agenta" výše) **+** jen při zapnuté Secret Injection `Role`+`RoleBinding` v každém opt-in namespace a `ValidatingAdmissionPolicy` (viz sekce „Secret Injection" níže) |
 | Síťová izolace | `NetworkPolicy` (`networking.k8s.io/v1`) — default-deny egress: DNS (53, scoped na in-cluster resolvery + link-local) + platformní API (port odvozený z `sencai.apiUrl`) + kube-apiserver (443/6443) — SEC-265. Od 2026-08-09 i ve flat manifestu; každý port validovaný, prázdné seznamy render odmítne (chart 0.6.0). |
 | Probes | `startupProbe` + `livenessProbe` `/healthz` a `readinessProbe` `/readyz` na portu `health` (8081) — agent je servíruje z `sencai-agent`'s `internal/k8s/health.go`. `startupProbe` (od 2026-10-26, chart 0.7.2) dává kontejneru až 5 minut na první odpověď, než se začne liveness; timeouty probes jsou 10 s (dřív 5 s) kvůli studenému startu vytížené VM |
-| Image | `registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/` + `Dockerfile.k8sagent`, ne odsud; jobs `publish-host-agent` a `publish-k8s-agent` v `sencai-agent/.gitlab-ci.yml` při push do `main`; verzované podepsané tagy při release) |
+| Image | `ghcr.io/sencai-space/sencai-k8s-agent:dev-latest` — buildovaný a publikovaný ze **sencai-agent** (`cmd/k8sagent/` + `Dockerfile.k8sagent`, ne odsud; jobs `publish-host-agent` a `publish-k8s-agent` v `sencai-agent/.gitlab-ci.yml` při push do `main`; verzované podepsané tagy při release) |
 | `imagePullPolicy` | `Always` v chartu i flat manifestu — **povinné, dokud je tag pohyblivý**, viz sekce „`imagePullPolicy: Always`" níže |
-| CI | GitLab CI, `.gitlab-ci.yml` includuje z `sencai/ci-templates` jen `templates/base.yml` a `templates/security.yml` (gitleaks při push/MR, noční `gitleaks-history` a `trivy-fs`); žádný build image ani `npm`/`docker-image` šablona tu není. Vlastní job `helm-lint` (stage `test`, pravidlo `.rules-push-or-mr`: push do `dev`/`main`/`master` a merge requesty, ne plánované pipeline; runner `sencai-p620`, image `bash:5.2`, helm v3.14.0 a kubeconform v0.6.7 se stahují za běhu) dělá: `helm lint` s `ci/lint-values.yaml`; `helm template` (render gate); kontrolu, že chart bez `image.tag` odmítne vyrenderovat (VULN-13); render gate Secret Injection (`ci/secret-injection-values.yaml`) a traffic switch (`ci/traffic-values.yaml`) včetně sady `must_fail` (špatné hodnoty musí render odmítnout); `scripts/check-inventory.sh` (render gate inventáře a parita chart/manifest) a `scripts/validate-manifests.sh` (kubeconform nad `manifest/*.yaml`, offline). ⚠️ **`helm lint` sám o sobě neselhává na chybách renderu** (viz Gotchas) — skutečnou bránu tvoří právě kroky `helm template`; `ci/lint-values.yaml` dodává placeholdery jen pro `sencai.registrationToken`/`sencai.clusterName` (jediná dvě pole bez bezpečného defaultu), zbytek jsou reálné defaulty z `values.yaml`. Ruční job `release-chart` (jen webová pipeline s proměnnými `IMAGE_TAG` a `CHART_VERSION`) chart zabalí a pushne jako OCI do registry projektu, viz „Obraz agenta je verzovaný a podepsaný release". |
+| CI | GitLab CI, `.gitlab-ci.yml` includuje jen sdílené šablony základu a bezpečnostních kontrol (gitleaks při push/MR, noční `gitleaks-history` a `trivy-fs`); žádný build image ani `npm`/`docker-image` šablona tu není. Vlastní job `helm-lint` (stage `test`, pravidlo `.rules-push-or-mr`: push do `dev`/`main`/`master` a merge requesty, ne plánované pipeline; image `bash:5.2`, helm v3.14.0 a kubeconform v0.6.7 se stahují za běhu) dělá: `helm lint` s `ci/lint-values.yaml`; `helm template` (render gate); kontrolu, že chart bez `image.tag` odmítne vyrenderovat (VULN-13); render gate Secret Injection (`ci/secret-injection-values.yaml`) a traffic switch (`ci/traffic-values.yaml`) včetně sady `must_fail` (špatné hodnoty musí render odmítnout); `scripts/check-inventory.sh` (render gate inventáře a parita chart/manifest) a `scripts/validate-manifests.sh` (kubeconform nad `manifest/*.yaml`, offline). ⚠️ **`helm lint` sám o sobě neselhává na chybách renderu** (viz Gotchas) — skutečnou bránu tvoří právě kroky `helm template`; `ci/lint-values.yaml` dodává placeholdery jen pro `sencai.registrationToken`/`sencai.clusterName` (jediná dvě pole bez bezpečného defaultu), zbytek jsou reálné defaulty z `values.yaml`. Ruční job `release-chart` (jen webová pipeline s proměnnými `IMAGE_TAG` a `CHART_VERSION`) chart zabalí a pushne jako OCI do registry projektu, viz „Obraz agenta je verzovaný a podepsaný release". |
 
 ---
 

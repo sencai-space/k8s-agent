@@ -1,4 +1,4 @@
-# Pipeline repozitáře. Logika je ve sdílených šablonách: https://gitlab.livesystems.cz/sencai/ci-templates
+# Pipeline repozitáře. Logika je ve sdílených šablonách (projekt ci-templates).
 include:
   - project: sencai/ci-templates
     ref: main
@@ -100,7 +100,7 @@ helm-lint:
 
 # Vydání chartu (dříve release.yml): ruční pipeline s proměnnými IMAGE_TAG a CHART_VERSION.
 # Chart se publikuje jako OCI do registry projektu: oci://$CI_REGISTRY_IMAGE/helm
-# Image agenta se staví v projektu sencai/sencai-agent (registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent).
+# Image agenta se staví v projektu sencai/sencai-agent a veřejně leží na ghcr.io/sencai-space/sencai-k8s-agent.
 release-chart:
   extends: [.helm-base]
   stage: build
@@ -108,7 +108,7 @@ release-chart:
     - if: $CI_PIPELINE_SOURCE == "web" && $IMAGE_TAG && $CHART_VERSION
       when: manual
   variables:
-    K8S_AGENT_IMAGE: registry.gitlab.livesystems.cz/sencai/sencai-agent/sencai-k8s-agent
+    K8S_AGENT_IMAGE: $CI_REGISTRY/sencai/sencai-agent/sencai-k8s-agent
   script:
     - |
       [[ "$IMAGE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "image_tag musí být vydaná verze vX.Y.Z[-prerelease]"; exit 1; }
@@ -124,7 +124,7 @@ release-chart:
       helm template rel /tmp/chart --set sencai.registrationToken=ci --set sencai.clusterName=ci | grep -q "sencai-k8s-agent:${IMAGE_TAG}"
       helm package /tmp/chart --version "${CHART_VERSION}" --app-version "${IMAGE_TAG}" --destination /tmp/out
       helm push "/tmp/out/sencai-agent-${CHART_VERSION}.tgz" "oci://$CI_REGISTRY_IMAGE/helm"
-      # Veřejná kopie pro zákazníky: oci://ghcr.io/sencai-space/helm/sencai-agent (soukromý GitLab registry
+      # Veřejná kopie pro zákazníky: oci://ghcr.io/sencai-space/helm/sencai-agent (soukromý registry
       # si zákazník bez přihlášení nestáhne). Bez GHCR_TOKEN se kopie nevytvoří a log to říká nahlas.
       if [ -n "${GHCR_TOKEN:-}" ]; then
         echo "$GHCR_TOKEN" | helm registry login ghcr.io -u "$GHCR_USERNAME" --password-stdin

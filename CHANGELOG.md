@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Changed (2026-11-29)
+- `release-chart` also pushes the chart to the public `oci://ghcr.io/sencai-space/helm/sencai-agent` (CI variables `GHCR_USERNAME`, `GHCR_TOKEN`, protected); without the token the job says so in its log and publishes to the project registry only.
+
 ### Changed (read-only mirror note, 2026-11-27)
 - `README.md`: states that the repository is a read-only mirror (public text).
 

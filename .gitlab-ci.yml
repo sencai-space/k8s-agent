@@ -124,3 +124,11 @@ release-chart:
       helm template rel /tmp/chart --set sencai.registrationToken=ci --set sencai.clusterName=ci | grep -q "sencai-k8s-agent:${IMAGE_TAG}"
       helm package /tmp/chart --version "${CHART_VERSION}" --app-version "${IMAGE_TAG}" --destination /tmp/out
       helm push "/tmp/out/sencai-agent-${CHART_VERSION}.tgz" "oci://$CI_REGISTRY_IMAGE/helm"
+      # Veřejná kopie pro zákazníky: oci://ghcr.io/sencai-space/helm/sencai-agent (soukromý GitLab registry
+      # si zákazník bez přihlášení nestáhne). Bez GHCR_TOKEN se kopie nevytvoří a log to říká nahlas.
+      if [ -n "${GHCR_TOKEN:-}" ]; then
+        echo "$GHCR_TOKEN" | helm registry login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+        helm push "/tmp/out/sencai-agent-${CHART_VERSION}.tgz" "oci://ghcr.io/sencai-space/helm"
+      else
+        echo "WARNING: GHCR_TOKEN is not set, the public chart on ghcr.io was NOT published."
+      fi

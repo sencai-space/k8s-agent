@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Docs (VULN-72, 2026-11-30)
+- README "RBAC", `templates/clusterrole.yaml` and the flat manifest now say plainly that the ClusterRole's `pods` `list`/`watch` return the full Pod objects, so the agent's ServiceAccount token can read the environment variables (values and secret references), arguments, volumes and annotations of every pod in the cluster; omitting `get` does not change that and the grant cannot be narrowed. What keeps those fields from leaving the cluster is the agent's code; the recommended protection is a signed release pinned by tag and digest. The old comment ("agent never needs a single named pod's full spec") read as if the rule limited what is visible.
+
 ## [0.10.2] — 2026-11-29
 
 Chart published on the public registry `oci://ghcr.io/sencai-space/helm/sencai-agent` with the agent image `v0.3.13` as the default tag. Contents since 0.10.1: everything listed below.

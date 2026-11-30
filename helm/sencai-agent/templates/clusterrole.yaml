@@ -13,8 +13,14 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch"]
-  # Pod counts only — agent never needs a single named pod's full spec (env,
-  # volumes, secret refs), so "get" is intentionally omitted (SEC-259).
+  # Pod counts (and, with the optional cluster inventory, workloads and their images). "get" is
+  # intentionally omitted (SEC-259), but READ THIS: `list` and `watch` return the FULL Pod objects,
+  # so whoever holds this ServiceAccount token can read the environment variables (literal values
+  # and secret references), command-line arguments, volumes and annotations of EVERY pod in the
+  # cluster. Omitting "get" does not change that. What keeps those fields from leaving the
+  # cluster is the agent's own code (it decodes pods into structs without such fields), not this
+  # RBAC rule: treat the agent image and its ServiceAccount token as cluster-wide pod readers
+  # (pin image.tag and image.digest to a signed release, see README "Pinning the image"). VULN-72.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list", "watch"]

@@ -119,6 +119,18 @@ holds `list` and nothing else (see "Cluster inventory" below).
 | pods | core (`""`) | list, watch |
 | namespaces | core (`""`) | get, list, watch |
 
+> **The agent's ServiceAccount can read the environment of every pod.** `pods` `list` and `watch`
+> return the full Pod objects, so the environment variables of every container (literal values,
+> and the names of the Secrets and ConfigMaps they come from), the command-line arguments, the
+> volumes and the annotations of every pod in every namespace are readable with this token, by
+> the agent process and by anyone who obtains the token or can run code in the agent's pod. A
+> `kubectl apply`'d pod also carries a full copy of its manifest in an annotation. There is no
+> Kubernetes RBAC rule that returns "pods without their env": the grant cannot be narrowed to
+> counts. Treat the agent like any other cluster-wide read tool: run only a signed release, pin
+> `image.tag` and `image.digest` ("Pinning the image"), keep the NetworkPolicy on, and if that
+> read is not acceptable, do not install the agent (it is the price of the pod counts and, with
+> the opt-in inventory, of the workload list).
+
 No write permissions on any of these. `pods` intentionally omits `get` (SEC-259), but
 read what that does and does not buy: `list` returns the FULL Pod objects, env values,
 arguments, volumes and annotations included, so omitting `get` does not by itself keep any of

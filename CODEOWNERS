@@ -1,0 +1,13 @@
+# CODEOWNERS — reviewers for sensitive paths. Advisory on GitLab Free (see REVIEW.md risk tiers).
+*                                                                  @jan.pajic
+/.gitlab-ci.yml                                                    @jan.pajic
+/scripts/check.sh                                                  @jan.pajic
+/helm/sencai-agent/templates/clusterrole.yaml                      @jan.pajic
+/helm/sencai-agent/templates/role.yaml                             @jan.pajic
+/helm/sencai-agent/templates/secretinjection-rbac.yaml             @jan.pajic
+/helm/sencai-agent/templates/secretinjection-admissionpolicy.yaml  @jan.pajic
+/helm/sencai-agent/templates/traffic-rbac.yaml                     @jan.pajic
+/helm/sencai-agent/templates/networkpolicy.yaml                    @jan.pajic
+/helm/sencai-agent/Chart.yaml                                      @jan.pajic
+/manifest/                                                         @jan.pajic
+/scripts/check-inventory.sh                                        @jan.pajic

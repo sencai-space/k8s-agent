@@ -8,6 +8,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 ## [Unreleased]
 
+### Added
+- `scripts/check.sh` (helm lint, render gates, shellcheck, chart/manifest parity, kubeconform; `--quick`), CI job `check` runs it, `CODEOWNERS`, `REVIEW.md`.
+
+### Fixed
+- The traefikservices check of the traffic-switching render gate used `! grep ... | grep`, which cannot fail under errexit and matched neighbouring rules; it now parses the rendered Roles and requires get/update only and no ClusterRole.
+
+### Changed
+- CI job `helm-lint` replaced by `check`; `CLAUDE.md` shortened, detail moved to claude-workspace (`repos/k8s-agent/`).
+
 ### Docs (VULN-72, 2026-11-30)
 - README "RBAC", `templates/clusterrole.yaml` and the flat manifest now say plainly that the ClusterRole's `pods` `list`/`watch` return the full Pod objects, so the agent's ServiceAccount token can read the environment variables (values and secret references), arguments, volumes and annotations of every pod in the cluster; omitting `get` does not change that and the grant cannot be narrowed. What keeps those fields from leaving the cluster is the agent's code; the recommended protection is a signed release pinned by tag and digest. The old comment ("agent never needs a single named pod's full spec") read as if the rule limited what is visible.
 

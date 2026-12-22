@@ -145,6 +145,11 @@ inventory:
   # one `*` (e.g. "team-*"); at most 50 each, no duplicates. Empty allow = every namespace.
   # deny always wins over allow. A namespace a list excludes is never read as far as the API
   # allows (an allow list of exact names lists namespace by namespace) and never sent.
+  # Argo CD (sections.argo): the lists apply to the namespace of an Application AND to its
+  # destination namespace. An Application that deploys into an excluded namespace is not sent; with
+  # any list set, neither is one without a destination namespace (the agent cannot tell where it
+  # deploys). The agent log and the section say how many were left out. On a shared cluster list
+  # the Argo CD namespace (usually "argocd") in allow. Needs an agent released after 0.3.14.
   namespaces:
     allow: []
     deny: []

@@ -10,6 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 Chart 0.11.0.
 
+### Changed
+- Documentation of `inventory.namespaces` with `sections.argo` (values.yaml comment, README): the lists apply to the destination namespace of an Argo CD Application too. An Application that deploys into an excluded namespace, or (with any list set) has no destination namespace, is not sent and only counted. The behaviour is in the agent (releases after 0.3.14), not in the chart.
+
 ### Added
 - `sencai.existingSecret` (and `sencai.existingSecretKey`, default `registrationToken`): the chart reads the registration token from a Secret you manage (SealedSecrets, External Secrets, GitOps) and renders none of its own, so the token does not have to be in values or git (VULN-105). Setting it together with `sencai.registrationToken` fails the render. Without it nothing changes. Helm only: the flat manifest already reads a Secret you create. When switching a release, use a name other than `<release>-sencai-agent-secret`, which the upgrade deletes.
 - `scripts/check.sh` (helm lint, render gates, shellcheck, chart/manifest parity, kubeconform; `--quick`), CI job `check` runs it, `CODEOWNERS`, `REVIEW.md`.

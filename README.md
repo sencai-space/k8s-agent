@@ -277,12 +277,33 @@ helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
 | `inventory.enabled` | `false` | master switch (a real boolean; the string `"true"` is refused) |
 | `inventory.intervalSeconds` | `900` | 60..86400; an unchanged cluster costs one small request per interval |
 | `inventory.dryRun` | `""` | `summary` or `print`: log the counts, or every chunk exactly as it would be sent, and send **nothing** |
-| `inventory.namespaces.allow` / `.deny` | `[]` | exact names or a prefix ending in one `*` (`team-*`), at most 50 each; empty allow = every namespace; deny wins. A namespace you exclude is never sent, with one exception: the names of cluster-scoped objects (ClusterRole, ClusterRoleBinding and `roleRef` names) are sent as they are, also when they contain an excluded namespace's name; only RBAC subjects are masked. An allow list of exact names is read namespace by namespace |
+| `inventory.namespaces.allow` / `.deny` | `[]` | exact names or a prefix ending in one `*` (`team-*`), at most 50 each; empty allow = every namespace; deny wins. A namespace you exclude is never sent, with one exception: the names of cluster-scoped objects (ClusterRole, ClusterRoleBinding and `roleRef` names) are sent as they are, also when they contain an excluded namespace's name; only RBAC subjects are masked. An allow list of exact names is read namespace by namespace. Argo CD Applications are filtered by their destination too, see [below](#argo-cd-applications-and-the-namespace-lists) |
 | `inventory.sections.nodes` / `namespaces` / `workloads` | `true` | need no new permission |
 | `inventory.sections.networkPolicies` / `ingresses` | `true` | need `list` on `networking.k8s.io` `networkpolicies` / `ingresses` |
 | `inventory.sections.rbac` | **`false`** | `list` on `rbac.authorization.k8s.io` `clusterroles`, `clusterrolebindings`, `roles`, `rolebindings`. Off by default: subject names in bindings are personal data (a `User` can be an e-mail address) |
 | `inventory.sections.argo` | **`false`** | `list` on `argoproj.io` `applications`: sync status, health, revision, project and the repository (host and path only: scheme, credentials, query and fragment are stripped). Helm values, kustomize and plugin settings of an Application are never read. A cluster without Argo CD reports `not_installed`, not an error |
 | `inventory.resources`, `inventory.goMemLimit` | 256Mi / 200MiB | applied over `resources` (also over a larger value you set there) and as `GOMEMLIMIT` only while enabled; the plain agent keeps 128Mi. The defaults are built into the templates, so a release upgraded with `--reuse-values` (no `inventory` block) gets them as well |
+
+### Argo CD Applications and the namespace lists
+
+On a shared cluster all Applications usually live in one namespace (`argocd`), so the lists are
+applied to the namespace of an Application **and** to its destination namespace
+(`spec.destination.namespace`):
+
+* an Application whose own namespace is excluded is not sent. An allow list therefore has to name
+  the Argo CD namespace (for example `allow: [argocd, shop]`);
+* an Application whose destination namespace is excluded is not sent: neither its name nor its
+  project, repository, path or revision;
+* with any list set, an Application **without** a destination namespace is not sent either: its
+  manifests decide where it deploys, which the agent does not read;
+* the last two are counted: the agent logs the numbers, and the `argo` section carries the reason
+  `N applications left out: destination namespace excluded or not set`, shown with the section.
+
+The lists look at the destination namespace only. An Application with an allowed destination whose
+manifests name another namespace for some resources is still sent.
+
+This needs an agent released after 0.3.14; up to that version the Application is sent with its
+destination replaced by `excluded`.
 
 ### What leaves the cluster, and what does not
 

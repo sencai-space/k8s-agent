@@ -16,10 +16,10 @@ The Sencai K8s Agent runs as a single-replica `Deployment` in your Kubernetes cl
 
 ### Helm (recommended)
 
-Install from a **clone of this repo** — the chart is not published anywhere:
+The chart is published as an OCI artifact with the agent image tag already filled in (without `--version`, Helm takes the newest released chart):
 
 ```bash
-helm install sencai-agent ./helm/sencai-agent \
+helm install sencai-agent oci://ghcr.io/sencai-space/helm/sencai-agent \
   --namespace sencai-system \
   --create-namespace \
   --set sencai.apiUrl=https://app.sencai.space \
@@ -27,16 +27,7 @@ helm install sencai-agent ./helm/sencai-agent \
   --set sencai.clusterName=my-production-cluster
 ```
 
-> **Removed 2026-08-09: a `helm repo add sencai https://charts.sencai.space`
-> step.** It was misleading in two ways. It was a no-op for the very command
-> that followed it — that command installs from the local path
-> `./helm/sencai-agent`, not from a repo alias — and **nothing in this
-> repository ever packages or publishes a chart**: the CI job
-> then ran `helm lint` and nothing else, and there was no release job (since VULN-13 a release job
-> packages and pushes the chart, see "Pinning the image"). Whether
-> `charts.sencai.space` resolves at all was **not verified** (no network
-> access during this doc pass); treat it as non-existent until someone
-> confirms otherwise.
+From a clone of this repo use `./helm/sencai-agent` instead of the OCI address and add `--set image.tag=<signed version>`: the chart in the repository has no default tag and does not render without one (see "Pinning the image"). There is no `helm repo add` repository.
 
 Obtain `registrationToken` from the Sencai dashboard:
 **Fleet → Kubernetes → Connect Cluster**.
@@ -255,6 +246,7 @@ changed.) Enabling it is your decision, and it is read-only: the agent has no wr
 ```bash
 helm upgrade --install sencai-agent ./helm/sencai-agent -n sencai-system \
   --set sencai.registrationToken=<token> --set sencai.clusterName=<name> \
+  --set image.tag=<signed version> \
   --set inventory.enabled=true
 ```
 

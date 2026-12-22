@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 - `scripts/check.sh` (helm lint, render gates, shellcheck, chart/manifest parity, kubeconform; `--quick`), CI job `check` runs it, `CODEOWNERS`, `REVIEW.md`.
 
 ### Fixed
+- README install instructions: the chart is published at `oci://ghcr.io/sencai-space/helm/sencai-agent` (Quick Start said it was not published), and the commands that install from a clone need `image.tag`.
 - The traefikservices check of the traffic-switching render gate used `! grep ... | grep`, which cannot fail under errexit and matched neighbouring rules; it now parses the rendered Roles and requires get/update only and no ClusterRole.
 
 ### Changed

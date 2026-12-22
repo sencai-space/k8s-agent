@@ -37,9 +37,19 @@ sencai:
   # http://sencai-backend.sencai.svc.cluster.local:8080 needs no extra
   # network configuration.
   apiUrl: https://app.sencai.space
-  # Registration token for initial cluster enrollment (required)
+  # Registration token for initial cluster enrollment (required unless existingSecret is set)
   # Obtain from: Fleet → Kubernetes → Connect Cluster
   registrationToken: ""
+  # Name of a Secret you manage yourself (SealedSecrets, External Secrets, kubectl) that holds
+  # the registration token, so the token never has to be in your values or in git. When set, the
+  # chart renders no registration Secret and registrationToken must stay empty (setting both
+  # fails the render). The Secret must be in sencai.namespace and must keep existing: the agent
+  # refuses to start without the token, also after it has registered.
+  # Switching an existing release: do not name it <release>-sencai-agent-secret, that is the
+  # Secret the chart created, and `helm upgrade` deletes it.
+  existingSecret: ""
+  # Key inside existingSecret. Ignored when existingSecret is empty.
+  existingSecretKey: registrationToken
   # Human-readable cluster name shown in the dashboard (required)
   clusterName: ""
   # Namespace where the agent will be deployed

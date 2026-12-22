@@ -94,6 +94,34 @@ must_fail "$base" --set-string trafficSwitch.enabled=true
 must_fail "$base" --set 'trafficSwitch.objects={}'
 must_fail "$base" --set 'trafficSwitch.objects[3].namespace=shop' --set 'trafficSwitch.objects[3].name=api'
 
+step "helm template: registration token from the values or from an existing Secret"
+base="--set sencai.clusterName=ci --set image.tag=v0.0.0-ci"
+# renders with $base plus the given args into $tmp/token.yaml, then prints the token env var's secretKeyRef as "name key"
+token_ref() {
+  # shellcheck disable=SC2086
+  helm template ci "$chart" $base "$@" > "$tmp/token.yaml" || fail "render failed: $*"
+  grep -A4 'name: SENCAI_REGISTRATION_TOKEN$' "$tmp/token.yaml" | awk '$1 == "name:" { n = $2 } $1 == "key:" { k = $2 } END { print n, k }'
+}
+own_secret='^  name: ci-sencai-agent-secret$'
+test "$(token_ref --set sencai.registrationToken=tok)" = "ci-sencai-agent-secret registrationToken" || fail "token in values: wrong secretKeyRef"
+grep -q "$own_secret" "$tmp/token.yaml" || fail "token in values: the chart's Secret is missing"
+grep -q '^  registrationToken: dG9r$' "$tmp/token.yaml" || fail "token in values: the Secret does not hold the token"
+test "$(token_ref --set sencai.existingSecret=my-token)" = '"my-token" "registrationToken"' || fail "existingSecret: wrong secretKeyRef"
+! grep -q '^kind: Secret$' "$tmp/token.yaml" || fail "existingSecret: a Secret is still rendered"
+test "$(token_ref --set sencai.existingSecret=my-token --set sencai.existingSecretKey=token)" = '"my-token" "token"' || fail "existingSecretKey is not used"
+# --reuse-values from a chart without the new keys leaves them unset
+test "$(token_ref --set sencai.existingSecret=my-token --set sencai.existingSecretKey=null)" = '"my-token" "registrationToken"' || fail "existingSecret without the key value: wrong default key"
+# shellcheck disable=SC2086
+if helm template ci "$chart" $base --set sencai.existingSecret=my-token --set sencai.registrationToken=tok > "$tmp/both.out" 2>&1; then
+  fail "the chart accepted both existingSecret and registrationToken"
+fi
+grep -q "are both set: use exactly one" "$tmp/both.out" || fail "refusal of both values has a different message"
+# shellcheck disable=SC2086
+if helm template ci "$chart" $base > "$tmp/neither.out" 2>&1; then
+  fail "the chart rendered with no registration token at all"
+fi
+grep -q "sencai.registrationToken is required" "$tmp/neither.out" || fail "refusal without a token has a different message"
+
 if command -v shellcheck >/dev/null 2>&1; then
   step "shellcheck scripts/"
   git ls-files 'scripts/*.sh' | xargs -r shellcheck -S warning

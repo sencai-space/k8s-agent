@@ -85,8 +85,16 @@ spec:
             - name: SENCAI_REGISTRATION_TOKEN
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.sencai.existingSecret }}
+                  {{- if .Values.sencai.registrationToken }}
+                  {{- fail "sencai.existingSecret and sencai.registrationToken are both set: use exactly one. With existingSecret leave the token out of the values (on `helm upgrade --reuse-values` pass --set sencai.registrationToken=\"\")" }}
+                  {{- end }}
+                  name: {{ .Values.sencai.existingSecret | quote }}
+                  key: {{ .Values.sencai.existingSecretKey | default "registrationToken" | quote }}
+                  {{- else }}
                   name: {{ .Release.Name }}-sencai-agent-secret
                   key: registrationToken
+                  {{- end }}
             {{- if include "sencai-agent.inventoryEnabled" . }}
             # The inventory lists a whole cluster and projects it in memory; a soft limit a
             # little under the container limit makes the Go runtime collect garbage before

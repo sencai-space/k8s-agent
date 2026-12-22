@@ -8,6 +8,11 @@ For a production cluster use a released, signed version and pin it by content as
   --set image.tag=<vX.Y.Z> --set image.digest=sha256:<64 hex>      (cosign verify --key cosign.pub {{ .Values.image.repository }}:<vX.Y.Z>)
 See the "Pinning the image" section of the README.
 {{- end }}
+{{- if .Values.sencai.existingSecret }}
+
+The registration token is read from Secret {{ .Values.sencai.namespace | default "sencai-system" }}/{{ .Values.sencai.existingSecret }}, key {{ .Values.sencai.existingSecretKey | default "registrationToken" }}.
+This release does not manage that Secret: until it exists with that key the agent pod does not start.
+{{- end }}
 {{- if .Release.IsUpgrade }}
 
 Upgrading from a chart before 0.8.0 restarts the agent pod once: the ConfigMap gained the SENCAI_INVENTORY_*

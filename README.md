@@ -41,6 +41,28 @@ redirect the cluster anywhere, it can only break a valid registration.
 (This README, `values.yaml` and the flat manifest all called it "required"
 until chart 0.5.0. The agent has never required it.)
 
+### Token from your own Secret (GitOps), chart 0.11.0 or newer
+
+With Argo CD, Flux, SealedSecrets or External Secrets, keep the token out of the values and out of git: create the Secret yourself in the agent's namespace (`sencai.namespace`, default `sencai-system`) and name it in `sencai.existingSecret`.
+
+```bash
+kubectl create namespace sencai-system
+kubectl create secret generic sencai-registration -n sencai-system \
+  --from-literal=registrationToken=<TOKEN>   # or let SealedSecrets / External Secrets create it
+
+helm install sencai-agent oci://ghcr.io/sencai-space/helm/sencai-agent --version 0.11.0 \
+  --namespace sencai-system \
+  --set sencai.existingSecret=sencai-registration \
+  --set sencai.clusterName=my-production-cluster
+```
+
+- The key is `registrationToken`; set `sencai.existingSecretKey` if yours differs.
+- The chart then renders no registration Secret. Setting `sencai.registrationToken` as well fails the render.
+- The Secret must keep existing: the agent refuses to start without the token, also after it has registered. Until the Secret exists the pod waits in `CreateContainerConfigError`.
+- The token is read when the pod starts. If you replace it before the agent has registered, restart the Deployment.
+
+**Switching an existing release.** Use a new Secret name, not `<release>-sencai-agent-secret`: that is the Secret the chart created, and the upgrade removes it (under Argo CD only with pruning on; otherwise delete it yourself). Create the new Secret first. The removal is harmless then, because the agent keeps its registration in `<release>-sencai-agent-identity`, which the chart does not manage, so it does not register again. With `--reuse-values` also pass `--set sencai.registrationToken=""`. A token that was committed to git stays in its history: revoke it in the dashboard.
+
 ### Without Helm
 
 ```bash
@@ -357,7 +379,9 @@ A partially-written Secret (only one of the two keys present) is treated as
 | `image.pullPolicy` | `IfNotPresent` for a released tag; `Always` if you run a moving tag — see below | `IfNotPresent` |
 | `replicaCount` | Agent pods. Keep at 1 — more just duplicates the cluster registration | `1` |
 | `sencai.apiUrl` | Sencai platform API URL | `https://app.sencai.space` |
-| `sencai.registrationToken` | Registration token (required) | `""` |
+| `sencai.registrationToken` | Registration token (required unless `sencai.existingSecret` is set) | `""` |
+| `sencai.existingSecret` | Name of your own Secret holding the token, in `sencai.namespace`; no Secret is rendered then | `""` |
+| `sencai.existingSecretKey` | Key inside `sencai.existingSecret` | `registrationToken` |
 | `sencai.clusterName` | Cluster display name (required) | `""` |
 | `sencai.namespace` | Namespace for the agent and its identity Secret | `sencai-system` |
 | `sencai.organisationId` | Organisation document ID (**optional** — consistency check only, see Quick Start) | `""` |

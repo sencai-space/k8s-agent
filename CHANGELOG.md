@@ -10,6 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) | Versioning: [Semantic 
 
 Chart 0.11.0.
 
+### Added
+- The chart names its icon, the new Sencai mark (`icon:` in `Chart.yaml`, served by sencai.space; the website has to be deployed first).
+
 ### Changed
 - Documentation of `inventory.namespaces` with `sections.argo` (values.yaml comment, README): the lists apply to the destination namespace of an Argo CD Application too. An Application that deploys into an excluded namespace, or (with any list set) has no destination namespace, is not sent and only counted. The behaviour is in the agent (releases after 0.3.14), not in the chart.
 

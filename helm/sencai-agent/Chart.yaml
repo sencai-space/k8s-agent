@@ -11,6 +11,7 @@ keywords:
   - monitoring
   - deployment
 home: https://sencai.space
+icon: https://sencai.space/images/logo-icon-512.png?v=2
 sources:
   - https://github.com/sencai/sencai-agent
 maintainers:

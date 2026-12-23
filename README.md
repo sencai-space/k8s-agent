@@ -305,6 +305,24 @@ manifests name another namespace for some resources is still sent.
 This needs an agent released after 0.3.14; up to that version the Application is sent with its
 destination replaced by `excluded`.
 
+**Warning: raise the image and turn the section on in two separate steps.** The old and the new
+agent pod read the same ConfigMap. A v0.3.14 container that restarts during the rollout starts with
+the new section list and also sends the Applications that deploy into excluded namespaces, with only
+the destination masked.
+
+1. Raise the image to v0.3.15 or newer with the section off.
+2. Turn the section on only when no pod older than v0.3.15 is left.
+3. Turn the section off before going back to an older image. `kubectl rollout undo` restores the
+   older image but not the older ConfigMap, and a `helm rollback` to an older image that keeps the
+   section on has the same gap.
+
+This shows the images of the running pods (use the namespace of your agent):
+
+```bash
+kubectl -n sencai-system get pods -l app.kubernetes.io/name=sencai-agent \
+  -o 'custom-columns=POD:.metadata.name,IMAGE:.spec.containers[*].image'
+```
+
 ### What leaves the cluster, and what does not
 
 Names and structure, never material. The agent decodes each API response into structs that

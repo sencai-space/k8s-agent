@@ -164,6 +164,11 @@ inventory:
                             # OFF by default: reports who holds cluster-admin and similar, and subject names
                             # (a User subject can be an e-mail address) are personal data
     argo: false             # argoproj.io applications: list (optional; a cluster without Argo CD reports not_installed)
+                            # WARNING: first raise the image with this off. Turn it on only when no pod older than
+                            # v0.3.15 is left, and off before going back to an older image (also `kubectl rollout
+                            # undo` and `helm rollback`): all agent pods read one ConfigMap, and a restarted older
+                            # one would send Applications that deploy into excluded namespaces. Running images:
+                            # kubectl -n sencai-system get pods -l app.kubernetes.io/name=sencai-agent -o 'custom-columns=POD:.metadata.name,IMAGE:.spec.containers[*].image'
   # Applied over `resources` above ONLY while inventory.enabled: listing a big cluster and
   # projecting it needs more than the 128Mi the plain agent gets. It also overrides a LARGER
   # value you set in `resources` (set inventory.resources itself to change what the inventory

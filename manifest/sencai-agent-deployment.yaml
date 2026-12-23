@@ -284,6 +284,11 @@ data:
   # Sections to collect, comma separated, in this order: nodes, namespaces,
   # networkPolicies, workloads, ingresses, rbac, argo. Never empty: the agent reads an
   # empty value as a configuration error. rbac and argo are opt-in on purpose.
+  # WARNING (argo): first raise the image with argo off. Turn it on only when no pod older than
+  # v0.3.15 is left, and off before going back to an older image (also `kubectl rollout undo`): all
+  # agent pods read one ConfigMap, and a restarted older one would send Applications that deploy into
+  # excluded namespaces. Running images:
+  # kubectl -n sencai-system get pods -l app.kubernetes.io/name=sencai-agent -o 'custom-columns=POD:.metadata.name,IMAGE:.spec.containers[*].image'
   SENCAI_INVENTORY_SECTIONS: "nodes,namespaces,networkPolicies,workloads,ingresses"
   # Namespaces to inventory: exact names or a prefix ending in ONE *, e.g. "team-*"; at most
   # 50 each; empty allow = all; deny wins over allow.

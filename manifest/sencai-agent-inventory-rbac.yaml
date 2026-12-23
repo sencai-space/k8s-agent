@@ -58,6 +58,11 @@ rules:
   #   resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
   #   verbs: ["list"]
   # <<< OPT-IN rbac
+  # WARNING (argo): first raise the image with argo off. Turn it on only when no pod older than
+  # v0.3.15 is left, and off before going back to an older image (also `kubectl rollout undo`): all
+  # agent pods read one ConfigMap, and a restarted older one would send Applications that deploy into
+  # excluded namespaces. Running images:
+  # kubectl -n sencai-system get pods -l app.kubernetes.io/name=sencai-agent -o 'custom-columns=POD:.metadata.name,IMAGE:.spec.containers[*].image'
   # >>> OPT-IN argo (off by default): the sync status, health and revision of Argo CD Applications.
   # Helm values, kustomize and plugin env of an Application are never read, and the repository URL is
   # stripped of credentials. A cluster without Argo CD answers 404, which the agent reports as not_installed.

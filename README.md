@@ -306,9 +306,9 @@ This needs an agent released after 0.3.14; up to that version the Application is
 destination replaced by `excluded`.
 
 **Warning: raise the image and turn the section on in two separate steps.** The old and the new
-agent pod read the same ConfigMap. A v0.3.14 container that restarts during the rollout starts with
-the new section list and also sends the Applications that deploy into excluded namespaces, with only
-the destination masked.
+agent pod read the same ConfigMap. A container of v0.3.14 or older that restarts during the rollout
+starts with the new section list and also sends the Applications that deploy into excluded
+namespaces, with only the destination masked.
 
 1. Raise the image to v0.3.15 or newer with the section off.
 2. Turn the section on only when no pod older than v0.3.15 is left.

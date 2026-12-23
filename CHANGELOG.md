@@ -14,7 +14,7 @@ Chart 0.11.0.
 - The chart names its icon, the new Sencai mark (`icon:` in `Chart.yaml`, served by sencai.space; the website has to be deployed first).
 
 ### Changed
-- Warning in the README, the `values.yaml` comment and both flat manifests: raise the agent image and turn the Argo CD section on in two separate steps. All agent pods read the same ConfigMap, so a v0.3.14 container that restarts during the rollout would send the Applications that deploy into excluded namespaces. Turn the section on only when no pod older than v0.3.15 is left, and off before going back to an older image. Documentation only.
+- Warning in the README, the `values.yaml` comment and both flat manifests: raise the agent image and turn the Argo CD section on in two separate steps. All agent pods read the same ConfigMap, so a container of v0.3.14 or older that restarts during the rollout would send the Applications that deploy into excluded namespaces. Turn the section on only when no pod older than v0.3.15 is left, and off before going back to an older image. Documentation only.
 - Documentation of `inventory.namespaces` with `sections.argo` (values.yaml comment, README): the lists apply to the destination namespace of an Argo CD Application too. An Application that deploys into an excluded namespace, or (with any list set) has no destination namespace, is not sent and only counted. The behaviour is in the agent (releases after 0.3.14), not in the chart.
 
 ### Added
